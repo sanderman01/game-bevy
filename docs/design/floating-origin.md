@@ -151,7 +151,11 @@ announcement; and with watching off, a reopened edited file keeps the old copy u
 avian works in floating-origin-relative coordinates: `Position` is copied from `GlobalTransform`
 before each step (`transform_to_position`) and the engine writes it back into the grid-relative
 `Transform` after (`physics::grid_writeback`), as an offset, so a body that big_space moved to
-another cell keeps its cell. avian's own propagation before the step is off because it ignores
+another cell keeps its cell. The offset and the rotation are turned into the parent grid's axes;
+a body under a non-grid parent is placed in that parent's frame, as avian does. Static bodies are
+never written back: physics does not move them, so their `Transform` stays the source of truth and
+`transform_to_position` carries each change of their `GlobalTransform` (spawn, a `Transform` edit,
+an origin shift, a parent moved) into `Position` once. avian's own propagation before the step is off because it ignores
 `CellCoord`; `physics::grid_propagate` replaces it, recomputing `GlobalTransform` from
 `Grid::global_transform` for bodies and colliders directly under a grid. big_space only
 propagates in `PostUpdate`, so without that a frame's second fixed tick would start every moving

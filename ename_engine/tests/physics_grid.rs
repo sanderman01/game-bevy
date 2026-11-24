@@ -1473,3 +1473,239 @@ fn detaching_a_holder_from_a_scaled_parent_unscales_its_collider() {
     let (after, ..) = collider_state(&mut scene, "held");
     assert_collider_transform(after, Vec3::ZERO, Vec3::ONE, "after");
 }
+
+/// A holder in the floating origin's cell, not a grid and not a body, posed by `pose`.
+fn spawn_holder(scene: &mut Scene, pose: Transform) -> Entity {
+    let root = scene.root;
+    let cell = scene.origin_cell();
+    scene
+        .app
+        .world_mut()
+        .spawn((ChildOf(root), cell, pose))
+        .id()
+}
+
+/// A yaw that, applied again every tick, turns a body visibly within one.
+fn turned() -> Transform {
+    Transform::from_xyz(6.0, 2.0, -9.0).with_rotation(Quat::from_rotation_y(2.6))
+}
+
+/// A body with a small sphere collider under `parent`, at `local`, moving at `velocity`.
+fn spawn_child_body(
+    scene: &mut Scene,
+    parent: Entity,
+    rigid_body: RigidBody,
+    local: Transform,
+    velocity: Vec3,
+) -> Entity {
+    scene
+        .app
+        .world_mut()
+        .spawn((
+            ChildOf(parent),
+            local,
+            rigid_body,
+            Collider::sphere(0.5),
+            LinearVelocity(velocity),
+        ))
+        .id()
+}
+
+/// How far the drawn pose (`GlobalTransform`) is from avian's (`Position`, `Rotation`): metres
+/// and [`rotation_error`]. Both are in the floating origin's frame while it does not move.
+fn drawn_versus_simulated(scene: &Scene, entity: Entity) -> [f64; 2] {
+    let world = scene.app.world();
+    let (_, drawn_rotation, drawn) = world
+        .get::<GlobalTransform>(entity)
+        .unwrap()
+        .to_scale_rotation_translation();
+    let position = world.get::<Position>(entity).unwrap().0;
+    let rotation = world.get::<Rotation>(entity).unwrap().0;
+    [
+        f64::from(drawn.distance(position)),
+        rotation_error(drawn_rotation, rotation),
+    ]
+}
+
+fn assert_drawn_where_simulated(scene: &Scene, entity: Entity, context: &str) {
+    let errors = drawn_versus_simulated(scene, entity);
+    assert!(
+        errors.iter().all(|&error| error < TOLERANCE),
+        "{context}: drawn off the physics pose by [metres, rotation] {errors:?}"
+    );
+}
+
+#[test]
+fn a_static_body_under_a_turned_parent_keeps_its_pose() {
+    let mut scene = Scene::new(1.0 / 30.0, ORIGINS[1]);
+    let holder = spawn_holder(&mut scene, turned());
+    let local = Transform::from_xyz(4.0, 1.0, -2.0).with_rotation(Quat::from_rotation_x(0.3));
+    let body = spawn_child_body(&mut scene, holder, RigidBody::Static, local, Vec3::ZERO);
+    scene.settle();
+    let settled = *scene.app.world().get::<GlobalTransform>(body).unwrap();
+    assert_drawn_where_simulated(&scene, body, "settled");
+
+    for _ in 0..64 {
+        scene.tick();
+    }
+    let world = scene.app.world();
+    assert_eq!(*world.get::<Transform>(body).unwrap(), local);
+    let global = world.get::<GlobalTransform>(body).unwrap();
+    assert!(
+        global.translation().distance(settled.translation()) < TOLERANCE as f32
+            && rotation_error(global.rotation(), settled.rotation()) < TOLERANCE,
+        "the body moved from {settled:?} to {global:?}"
+    );
+    assert_drawn_where_simulated(&scene, body, "after 64 ticks");
+}
+
+#[test]
+fn bodies_under_a_turned_or_scaled_parent_are_drawn_where_physics_puts_them() {
+    each_setup(|scene, context| {
+        let turned_holder = spawn_holder(scene, turned());
+        let scaled_holder = spawn_holder(
+            scene,
+            Transform::from_xyz(-8.0, 0.0, 4.0)
+                .with_rotation(Quat::from_rotation_x(0.5))
+                .with_scale(Vec3::splat(2.0)),
+        );
+        let root = scene.root;
+        let origin_cell = scene.origin_cell();
+        let turned_grid = scene
+            .app
+            .world_mut()
+            .spawn((
+                Grid::new(EDGE, 0.0),
+                origin_cell,
+                turned().with_translation(Vec3::new(-6.0, 3.0, 12.0)),
+                ChildOf(root),
+            ))
+            .id();
+        let local = Transform::from_xyz(3.0, 0.0, 1.0).with_rotation(Quat::from_rotation_z(0.2));
+        let velocity = Vec3::new(2.0, 0.5, -1.0);
+        let bodies = [
+            spawn_child_body(scene, turned_holder, RigidBody::Dynamic, local, velocity),
+            spawn_child_body(scene, scaled_holder, RigidBody::Kinematic, local, velocity),
+            spawn_child_body(scene, turned_grid, RigidBody::Kinematic, local, velocity),
+        ];
+        let world = scene.app.world_mut();
+        world.entity_mut(bodies[2]).insert(CellCoord::default());
+        for body in bodies {
+            world
+                .entity_mut(body)
+                .insert(AngularVelocity(Vec3::new(0.3, 1.0, 0.0)));
+        }
+        scene.settle();
+        let start = scene.fixed_elapsed();
+        let starts = bodies.map(|body| scene.physics_absolute(body));
+        while scene.fixed_elapsed() - start < RUN_SECONDS {
+            scene.app.update();
+            let elapsed = scene.fixed_elapsed() - start;
+            for (index, (body, from)) in bodies.into_iter().zip(starts).enumerate() {
+                let context = format!("{context}, body {index}, after {elapsed} s");
+                let error = scene
+                    .physics_absolute(body)
+                    .distance(from + velocity.as_dvec3() * elapsed);
+                assert!(
+                    error < TOLERANCE,
+                    "{context}: physics off its track by {error} m"
+                );
+                assert_drawn_where_simulated(scene, body, &context);
+            }
+        }
+    });
+}
+
+/// A static body straight in the grid, and one under a turned holder, near the floating origin.
+fn static_bodies(scene: &mut Scene) -> (Entity, Entity, Entity) {
+    let in_grid = scene.body_near_origin(RigidBody::Static, Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    scene
+        .app
+        .world_mut()
+        .get_mut::<Transform>(in_grid)
+        .unwrap()
+        .rotate_y(2.6);
+    let holder = spawn_holder(scene, turned());
+    let nested = spawn_child_body(
+        scene,
+        holder,
+        RigidBody::Static,
+        Transform::from_xyz(4.0, 1.0, -2.0),
+        Vec3::ZERO,
+    );
+    (in_grid, holder, nested)
+}
+
+#[test]
+fn static_bodies_follow_an_origin_shift() {
+    each_setup(|scene, context| {
+        let (in_grid, _, nested) = static_bodies(scene);
+        scene.settle();
+        let before = [in_grid, nested].map(|body| scene.physics_absolute(body));
+        let transforms =
+            [in_grid, nested].map(|body| *scene.app.world().get::<Transform>(body).unwrap());
+
+        scene.shift_origin(CellCoord::new(1, -1, 0));
+        scene.app.update();
+        scene.tick();
+        for ((body, before), transform) in [in_grid, nested].into_iter().zip(before).zip(transforms)
+        {
+            let error = scene.physics_absolute(body).distance(before);
+            assert!(error < TOLERANCE, "{context}: Position moved {error} m");
+            assert_eq!(
+                *scene.app.world().get::<Transform>(body).unwrap(),
+                transform
+            );
+            scene.app.update();
+            assert_drawn_where_simulated(scene, body, context);
+        }
+    });
+}
+
+#[test]
+fn static_bodies_moved_by_game_code_are_picked_up_across_cells() {
+    each_setup(|scene, context| {
+        let (in_grid, holder, nested) = static_bodies(scene);
+        scene.settle();
+        let cells =
+            [in_grid, holder].map(|entity| *scene.app.world().get::<CellCoord>(entity).unwrap());
+        // Past the cell edge, so big_space recenters both into the next cell.
+        let world = scene.app.world_mut();
+        world.get_mut::<Transform>(in_grid).unwrap().translation.x = 0.8 * EDGE;
+        world.get_mut::<Transform>(holder).unwrap().translation.x = 0.8 * EDGE;
+        world.get_mut::<Transform>(nested).unwrap().rotate_x(0.5);
+        let expected = [in_grid, holder].map(|entity| scene.absolute(entity));
+        scene.app.update();
+        scene.tick();
+        scene.app.update();
+
+        for (entity, cell) in [in_grid, holder].into_iter().zip(cells) {
+            assert_ne!(
+                *scene.app.world().get::<CellCoord>(entity).unwrap(),
+                cell,
+                "{context}: not recentered"
+            );
+        }
+        let error = scene.physics_absolute(in_grid).distance(expected[0]);
+        assert!(
+            error < TOLERANCE,
+            "{context}: the body in the grid is {error} m off"
+        );
+        let world = scene.app.world();
+        let holder_global = world.get::<GlobalTransform>(holder).unwrap();
+        let nested_local = world.get::<Transform>(nested).unwrap();
+        let wanted = holder_global.mul_transform(*nested_local);
+        let position = world.get::<Position>(nested).unwrap().0;
+        let rotation = world.get::<Rotation>(nested).unwrap().0;
+        assert!(
+            position.distance(wanted.translation()) < TOLERANCE as f32
+                && rotation_error(rotation, wanted.rotation()) < TOLERANCE,
+            "{context}: the nested body is at {position}, {rotation:?}, not {wanted:?}"
+        );
+        let error = scene.absolute(holder).distance(expected[1]);
+        assert!(error < TOLERANCE, "{context}: the holder is {error} m off");
+        for body in [in_grid, nested] {
+            assert_drawn_where_simulated(scene, body, context);
+        }
+    });
+}
