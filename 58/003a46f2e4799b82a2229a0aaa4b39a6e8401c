@@ -1,0 +1,29 @@
+docs/design/floating-origin.md
+  s_4ef233d13aba61::t_ff345d84063c0a 154-158
+ename_engine/tests/physics_grid.rs
+  s_4ef233d13aba61::t_fe5409dbefc860 1577-1582
+  s_4ef233d13aba61::t_6ada1b515c79d6 1672-1675
+  s_4ef233d13aba61::t_9ca4e36ea35fa9 1604-1613
+  s_4ef233d13aba61::t_7c88c1c7f8ae8b 1476-1576,1583-1603,1614-1671,1676-1711
+ename_engine/src/physics/grid_writeback.rs
+  s_4ef233d13aba61::t_fec197fa445d72 11-21,25,28-38,40-41,43-45,48-49,51-56,58-65,67-79,85-87,89-90
+  s_4ef233d13aba61::t_c521dfb8b948a9 80-84
+  s_4ef233d13aba61::t_02a72940e270bd 42,57,66
+  s_4ef233d13aba61::t_86fbf4889c8cf7 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "58003a46f2e4799b82a2229a0aaa4b39a6e8401c",
+  "prompts": {},
+  "sessions": {
+    "s_4ef233d13aba61": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c511ed50-09c5-44db-b717-896d3ae56fd5",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
