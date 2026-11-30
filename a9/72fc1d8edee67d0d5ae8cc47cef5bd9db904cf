@@ -1,0 +1,27 @@
+docs/design/agent-tooling.md
+  s_3ffe405038c09e::t_8ef9c5bd995ab1 107-111
+ename_mcp/src/launch/process.rs
+  s_3ffe405038c09e::t_d04f3e0d1428fb 94-116
+  s_3ffe405038c09e::t_54a0408a68fcdc 148-192
+  s_3ffe405038c09e::t_a506ca90c063fd 193-194
+ename_mcp/src/launch/supervise.rs
+  s_3ffe405038c09e::t_206c960f61c198 413
+  s_3ffe405038c09e::t_40f3d85ebbd0e0 433-435
+  s_3ffe405038c09e::t_875af91e637d83 412
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a972fc1d8edee67d0d5ae8cc47cef5bd9db904cf",
+  "prompts": {},
+  "sessions": {
+    "s_3ffe405038c09e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f1b651df-e87b-4de2-af6c-3db300a38a4f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
