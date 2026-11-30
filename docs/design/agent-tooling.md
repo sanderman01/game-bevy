@@ -104,7 +104,11 @@ replace a running executable, so there the old game is stopped first.
 two frames. An answer from any other process is a port conflict. This exists because a stale
 editor holding 15702 used to make a new one's failed bind invisible while the agent talked to the
 old build. The game now also binds both its ports itself before Bevy does, and exits with code 3
-when either is taken.
+when either is taken. The process recorded is the one that answers, when it is the supervisor's
+`cargo run` child or runs under it at any depth: cargo execs the game on Unix, but stays its parent
+on Windows, and a target runner (`CARGO_TARGET_<triple>_RUNNER`, such as `kache test-runner`)
+starts it as a grandchild. A launch token the game echoes was not chosen: it needs a protocol
+change, and descent also keeps the game inside the group or job the supervisor kills.
 
 **No kill by name or pattern.** `pkill -f` matched the agent's own shell often enough to be a
 known failure, and `pkill -x` silently matched nothing for names over 15 characters. The

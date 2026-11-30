@@ -409,8 +409,8 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Records the game once BRP answers from our own process, and `ready` once its main schedule
-    /// has advanced two frames.
+    /// Records the game once BRP answers from our child or a process under it, and `ready` once
+    /// its main schedule has advanced two frames.
     async fn check_ready(
         &self,
         watch: &mut Watch,
@@ -430,13 +430,9 @@ impl Supervisor {
             let Ok(answer) = client.call::<Pid>("game.pid.get", json!({})).await else {
                 return Ok(());
             };
-            // On Unix `cargo run` execs the game, so it is the child itself. On Windows cargo
-            // stays the parent.
-            let ours = answer.os_pid == child_pid
-                || (cfg!(windows)
-                    && super::process::info(answer.os_pid)
-                        .is_some_and(|info| info.parent == Some(child_pid)));
-            if !ours {
+            // The game is the child itself where `cargo run` execs it, and runs under it where
+            // cargo stays the parent (Windows) or starts it through a target runner.
+            if !super::process::descends_from(answer.os_pid, child_pid) {
                 // Another game holds the port. Ours normally exits with code 3 by itself; one
                 // that lost the bind race never will, so it is failed here.
                 let since = *watch.foreign_since.get_or_insert_with(Instant::now);

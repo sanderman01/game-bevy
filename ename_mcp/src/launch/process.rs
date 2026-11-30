@@ -91,6 +91,29 @@ pub fn info(pid: u32) -> Option<ProcessInfo> {
     })
 }
 
+/// Whether `pid` is `ancestor` or runs under it at any depth. `ancestor` must be a process the
+/// caller keeps alive, such as its unreaped child, so its pid cannot be recycled meanwhile.
+pub fn descends_from(pid: u32, ancestor: u32) -> bool {
+    descends_through(pid, ancestor, |pid| info(pid)?.parent)
+}
+
+/// How many parents [`descends_from`] follows, so a parent table with a cycle ends.
+const MAX_DESCENT: usize = 64;
+
+fn descends_through(pid: u32, ancestor: u32, parent: impl Fn(u32) -> Option<u32>) -> bool {
+    let mut current = pid;
+    for _ in 0..=MAX_DESCENT {
+        if current == ancestor {
+            return true;
+        }
+        match parent(current) {
+            Some(next) if next != current => current = next,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// This process's parent.
 pub fn parent_of_current() -> Option<ProcessRef> {
     ProcessRef::of(info(std::process::id())?.parent?)
@@ -120,5 +143,52 @@ fn strip_deleted(path: &Path) -> PathBuf {
     match text.strip_suffix(" (deleted)") {
         Some(stripped) => PathBuf::from(stripped),
         None => path.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    /// `cargo` (10) runs a target runner (11), which runs the game (12). 20 is a foreign game
+    /// under the same shell (2); 1 is init.
+    fn parent(pid: u32) -> Option<u32> {
+        HashMap::from([(10, 2), (11, 10), (12, 11), (20, 2), (2, 1)])
+            .get(&pid)
+            .copied()
+    }
+
+    #[test]
+    fn the_spawned_process_itself_descends() {
+        assert!(descends_through(10, 10, parent));
+    }
+
+    #[test]
+    fn a_game_under_a_runner_descends() {
+        assert!(descends_through(12, 10, parent));
+    }
+
+    #[test]
+    fn a_sibling_or_an_ancestor_does_not_descend() {
+        assert!(!descends_through(20, 10, parent));
+        assert!(!descends_through(2, 10, parent));
+    }
+
+    #[test]
+    fn a_parent_cycle_ends() {
+        let cycle = |pid| HashMap::from([(5, 6), (6, 5), (7, 7)]).get(&pid).copied();
+        assert!(!descends_through(5, 10, cycle));
+        assert!(!descends_through(7, 10, cycle));
+    }
+
+    #[test]
+    fn this_process_descends_from_its_parent() {
+        let parent = parent_of_current()
+            .expect("a test process has a parent")
+            .pid;
+        assert!(descends_from(std::process::id(), parent));
+        assert!(!descends_from(parent, std::process::id()));
     }
 }
