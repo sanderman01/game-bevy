@@ -1,0 +1,25 @@
+ename_engine/src/display/camera_sync.rs
+  s_43baef26cce3e1::t_97e2ab1382abb8 1-64,69-76,82-83,101-102,108-109
+  s_43baef26cce3e1::t_2fadbb32633e5b 77-81
+  s_43baef26cce3e1::t_de3f07868c595b 65-68,84-100,103-107
+ename_engine/src/display/mod.rs
+  s_43baef26cce3e1::t_e9c309d3d47c9e 1-16
+ename_engine/src/lib.rs
+  s_43baef26cce3e1::t_f3b343c65a4359 21,234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ef278fb01373735c04003256a92c8f4441e8efb3",
+  "prompts": {},
+  "sessions": {
+    "s_43baef26cce3e1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "926cd5b8-3bac-4b0f-8afc-2a741d7b4e36",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
