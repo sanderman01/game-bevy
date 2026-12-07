@@ -27,7 +27,23 @@ struct Poc {
     frame: u32,
     last_report: f32,
     frames_since_report: u32,
+    stress_period: Option<u32>,
+    stress_step: usize,
 }
+
+/// `stress=P`: every P frames, the next of these. Monitor names are this machine's.
+const STRESS: &[(&str, Option<&str>, UVec2)] = &[
+    ("borderless", Some("DP-1"), UVec2::ZERO),
+    ("windowed", None, UVec2::new(1600, 900)),
+    ("borderless", Some("HDMI-A-2"), UVec2::ZERO),
+    ("windowed", None, UVec2::new(1280, 720)),
+    ("windowed", None, UVec2::new(1360, 710)),
+    ("fullscreen", Some("DP-1"), UVec2::ZERO),
+    ("windowed", None, UVec2::new(1024, 600)),
+    ("borderless", Some("DP-1"), UVec2::ZERO),
+    ("borderless", Some("HDMI-A-2"), UVec2::ZERO),
+    ("windowed", None, UVec2::new(1920, 1080)),
+];
 
 impl Plugin for WindowPocPlugin {
     fn build(&self, app: &mut App) {
@@ -68,6 +84,7 @@ impl Plugin for WindowPocPlugin {
                 "monitor" => poc.monitor = Some(value.into()),
                 "at_create" => at_create = value == "1",
                 "then_windowed" => poc.then_windowed = value.parse().ok(),
+                "stress" => poc.stress_period = value.parse().ok(),
                 _ => warn!("poc: unknown key {key}"),
             }
         }
@@ -77,8 +94,40 @@ impl Plugin for WindowPocPlugin {
         }
         info!("poc: launch options {poc:?}, window {:?}", window.mode);
         app.insert_resource(poc)
-            .add_systems(Update, (apply_deferred_mode, report).chain());
+            .add_systems(Update, (apply_deferred_mode, stress, report).chain());
     }
+}
+
+fn stress(
+    mut poc: ResMut<Poc>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+    monitors: Query<(Entity, &Monitor)>,
+) {
+    let Some(period) = poc.stress_period else {
+        return;
+    };
+    if monitors.is_empty() || !poc.frame.is_multiple_of(period) {
+        return;
+    }
+    let (mode, monitor, size) = STRESS[poc.stress_step % STRESS.len()];
+    poc.stress_step += 1;
+    let selection = monitor
+        .and_then(|name| {
+            monitors
+                .iter()
+                .find(|(_, m)| m.name.as_deref() == Some(name))
+        })
+        .map_or(MonitorSelection::Current, |(entity, _)| {
+            MonitorSelection::Entity(entity)
+        });
+    window.mode = mode_for(mode, selection);
+    if size != UVec2::ZERO {
+        window.resolution.set_physical_resolution(size.x, size.y);
+    }
+    info!(
+        "poc: stress step {} {mode} {monitor:?} {size}",
+        poc.stress_step
+    );
 }
 
 fn mode_for(mode: &str, monitor: MonitorSelection) -> WindowMode {
