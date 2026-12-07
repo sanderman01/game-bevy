@@ -18,6 +18,7 @@ pub mod command;
 pub mod debug_overlay;
 pub mod debug_switch;
 pub mod diagnostics;
+pub mod display;
 pub mod game_focus;
 pub mod log;
 pub mod perf;
@@ -230,6 +231,7 @@ impl PluginGroup for EnginePlugins {
             .add(texture::TextureLoadPlugin)
             .add(debug_switch::DebugSwitchPlugin)
             .add(diagnostics::DiagnosticsLogPlugin)
+            .add(display::DisplayPlugin)
             .add(debug_overlay::DebugOverlayPlugin)
             .add(camera::VirtualCameraPlugin)
             .add(camera::ground::CameraGroundPlugin)
