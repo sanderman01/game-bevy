@@ -1,0 +1,38 @@
+ename_editor/src/panels.rs
+  s_43baef26cce3e1::t_2eaa2f4bcc758f 407-409
+ename_editor/src/lib.rs
+  s_43baef26cce3e1::t_375cf4afe0c009 102
+  s_43baef26cce3e1::t_c9923a307c0947 29
+ename_remote/src/lib.rs
+  s_43baef26cce3e1::t_1d0af5b3bd337f 65
+  s_43baef26cce3e1::t_cedd06c0568e48 141
+ename_editor/src/ui_visibility.rs
+  s_43baef26cce3e1::t_5ec3d853094b45 1-42
+  s_43baef26cce3e1::t_02d79bba9f1d0b 43-45
+ename_editor/src/game_view.rs
+  s_43baef26cce3e1::t_310b1938ca0ddf 116
+  s_43baef26cce3e1::t_ff5e778e76791b 141-142
+  s_43baef26cce3e1::t_32ed67f12e6c9f 17
+  s_43baef26cce3e1::t_0e37ef282988bb 138-140,143-146
+ename_editor/src/viewport.rs
+  s_43baef26cce3e1::t_d95b0970e437e9 60,66-67
+  s_43baef26cce3e1::t_61245b4e31044d 68-69
+ename_remote/src/window_poc.rs
+  s_43baef26cce3e1::t_6f95e7c2f70f73 1-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2b21aa64d032ba223c265f85e682789cca3d64b8",
+  "prompts": {},
+  "sessions": {
+    "s_43baef26cce3e1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "926cd5b8-3bac-4b0f-8afc-2a741d7b4e36",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
