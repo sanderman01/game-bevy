@@ -14,7 +14,7 @@ use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
     prelude::*,
     render::render_resource::{Extent3d, TextureFormat},
-    window::PrimaryWindow,
+    window::{PrimaryWindow, WindowRef},
 };
 use bevy_egui::{
     EguiPostUpdateSet, EguiTextureHandle, EguiUserTextures, EguiZoomFactor, PrimaryEguiContext,
@@ -113,6 +113,7 @@ fn resize_game_view(
     camera: Option<Single<(&mut Camera, &mut RenderTarget), MainCameraFilter>>,
     mut target: ResMut<GameViewTarget>,
     mut images: ResMut<Assets<Image>>,
+    editor_ui: Res<crate::ui_visibility::EditorUi>,
 ) {
     let Some(camera) = camera else {
         if target.camera_present {
@@ -131,6 +132,15 @@ fn resize_game_view(
         camera.is_active = active;
     }
     if !active {
+        return;
+    }
+
+    // PoC: with the editor UI hidden the stage camera draws straight into the window, as in a
+    // shipping build.
+    if editor_ui.hidden {
+        if !matches!(&*render_target, RenderTarget::Window(WindowRef::Primary)) {
+            *render_target = RenderTarget::Window(WindowRef::Primary);
+        }
         return;
     }
 

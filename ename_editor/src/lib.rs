@@ -26,6 +26,7 @@ mod input_inject;
 mod menu;
 mod panels;
 mod selection;
+mod ui_visibility;
 mod view_commands;
 mod viewpoints;
 mod viewport;
@@ -98,6 +99,7 @@ impl PluginGroup for EditorPlugins {
             .add(capture_sequence::CaptureSequencePlugin)
             .add(input_inject::InputInjectPlugin)
             .add(input_commands::InputCommandsPlugin)
+            .add(ui_visibility::UiVisibilityPlugin)
     }
 }
 

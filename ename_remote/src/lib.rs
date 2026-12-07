@@ -62,6 +62,7 @@ mod run_id;
 mod run_record;
 mod time;
 mod value_shape;
+mod window_poc;
 mod window_size;
 
 use bevy::{
@@ -137,5 +138,6 @@ impl PluginGroup for RemotePlugins {
             })
             .add(exit::ExitPlugin)
             .add(window_size::WindowSizePlugin)
+            .add(window_poc::WindowPocPlugin)
     }
 }

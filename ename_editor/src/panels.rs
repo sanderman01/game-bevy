@@ -404,6 +404,9 @@ fn select_asset(
 }
 
 fn show_ui_system(world: &mut World) {
+    if world.resource::<crate::ui_visibility::EditorUi>().hidden {
+        return;
+    }
     let Ok(egui_context) = world
         .query_filtered::<&mut EguiContext, With<PrimaryEguiContext>>()
         .single(world)

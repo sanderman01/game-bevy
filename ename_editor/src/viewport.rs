@@ -57,9 +57,14 @@ fn set_scene_camera_viewport(
     window: Single<&Window, With<PrimaryWindow>>,
     mut cam: Single<&mut Camera, With<EditorCamera>>,
     zoom_factor: Single<&EguiZoomFactor, With<PrimaryEguiContext>>,
+    editor_ui: Res<crate::ui_visibility::EditorUi>,
 ) {
     cam.is_active = ui_state.active_viewport == ActiveViewport::Scene;
     if !cam.is_active {
+        return;
+    }
+    if editor_ui.hidden {
+        cam.viewport = None;
         return;
     }
     let scale_factor = window.scale_factor() * zoom_factor.zoom_factor;
