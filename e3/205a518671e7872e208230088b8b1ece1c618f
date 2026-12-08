@@ -1,0 +1,29 @@
+ename_engine/src/display/apply.rs
+  s_43baef26cce3e1::t_c7d413e9488092 277,322,361-365
+  s_43baef26cce3e1::t_2cc0732bca2bd9 291,299
+  s_43baef26cce3e1::t_6204960002aa5c 188-190,210
+  s_43baef26cce3e1::t_12a35fa5589a5f 18,249-252,264,279,318,323-324,328-331,349-350,359
+  s_43baef26cce3e1::t_b407e1654c6902 144-166,497,505-512
+  s_43baef26cce3e1::t_428516f1813a36 52,232,454,613,663
+  s_43baef26cce3e1::t_7ed69434042ef4 306
+  s_43baef26cce3e1::t_ea2b9ef43ec1d4 48-51
+  s_43baef26cce3e1::t_2ce99493cb4f7e 617
+docs/agent-tools.md
+  s_43baef26cce3e1::t_59e0ddc8a3eb77 134-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e3205a518671e7872e208230088b8b1ece1c618f",
+  "prompts": {},
+  "sessions": {
+    "s_43baef26cce3e1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "926cd5b8-3bac-4b0f-8afc-2a741d7b4e36",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
