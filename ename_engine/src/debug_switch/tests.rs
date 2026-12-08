@@ -287,3 +287,26 @@ fn set_reports_only_changes_and_reset_restores() {
     assert_eq!(reset["changed"].as_array().unwrap().len(), 1);
     assert_eq!(*app.world().resource::<Quality>(), Quality::Low);
 }
+
+#[test]
+fn launch_values_apply_and_are_what_reset_restores() {
+    let mut app = app();
+    quality(&mut app);
+    app.insert_resource(DebugSwitchLaunchValues(
+        [(
+            "quality.level".to_owned(),
+            DebugSwitchValue::Variant("ultra".into()),
+        )]
+        .into(),
+    ));
+    let mut app = finish(app);
+    assert_eq!(*app.world().resource::<Quality>(), Quality::Ultra);
+    call(
+        &mut app,
+        "debug.set",
+        json!({"values": {"quality.level": "low"}}),
+    )
+    .unwrap();
+    call(&mut app, "debug.reset", json!({})).unwrap();
+    assert_eq!(*app.world().resource::<Quality>(), Quality::Ultra);
+}

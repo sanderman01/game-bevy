@@ -753,8 +753,54 @@ pub(crate) fn record_launch_values(world: &mut World) {
         .map(|entry| (entry.name, entry.read.clone()))
         .collect();
     for (name, read) in missing {
-        if let Some(value) = read(world) {
-            record_launch(world, name, &value);
+        let Some(current) = read(world) else {
+            continue;
+        };
+        let wanted = world
+            .get_resource::<DebugSwitchLaunchValues>()
+            .and_then(|values| values.0.get(name).cloned());
+        let Some(value) = wanted.filter(|value| *value != current) else {
+            record_launch(world, name, &current);
+            continue;
+        };
+        let (check, write) = {
+            let entry = world.resource::<DebugSwitchRegistry>().get(name).unwrap();
+            (check_value(entry, &value), entry.write.clone())
+        };
+        match check {
+            Ok(()) => {
+                write(world, &value);
+                info!("debug switch {name} = {value} (launch)");
+                record_launch(world, name, &value);
+            }
+            Err(err) => {
+                error!("launch value: {err}");
+                record_launch(world, name, &current);
+            }
+        }
+    }
+}
+
+/// Values debug switches start with instead of their defaults, by name: what `debug.reset`
+/// restores. Each is written the first frame its switch can be read. A launcher or a config
+/// loader inserts this before the app runs; names that are no debug switch are logged.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct DebugSwitchLaunchValues(pub BTreeMap<String, DebugSwitchValue>);
+
+/// Logs launch values that name no debug switch, with the closest names.
+pub(crate) fn check_launch_names(world: &World) {
+    let (Some(values), Some(registry)) = (
+        world.get_resource::<DebugSwitchLaunchValues>(),
+        world.get_resource::<DebugSwitchRegistry>(),
+    ) else {
+        return;
+    };
+    for name in values.0.keys() {
+        if registry.get(name).is_none() {
+            error!(
+                "launch value for `{name}`, which is not a debug switch; closest: {}",
+                registry.closest(name).join(", ")
+            );
         }
     }
 }

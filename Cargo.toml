@@ -79,18 +79,18 @@ glob = "0.3.4"
 # Exactly `bevy_gltf` 0.20.1's features, so the build unifies nothing new into Bevy's `gltf` and
 # `ename_gltf_info` accepts the same required extensions the loader does.
 gltf = { version = "1.4.1", default-features = false, features = [
-  "KHR_lights_punctual",
-  "KHR_materials_transmission",
-  "KHR_materials_ior",
-  "KHR_materials_specular",
-  "KHR_materials_volume",
-  "KHR_materials_unlit",
-  "KHR_materials_emissive_strength",
-  "KHR_texture_transform",
-  "extras",
-  "extensions",
-  "names",
-  "utils",
+    "KHR_lights_punctual",
+    "KHR_materials_transmission",
+    "KHR_materials_ior",
+    "KHR_materials_specular",
+    "KHR_materials_volume",
+    "KHR_materials_unlit",
+    "KHR_materials_emissive_strength",
+    "KHR_texture_transform",
+    "extras",
+    "extensions",
+    "names",
+    "utils",
 ] }
 # `HashTable` for `ename_asset_alias`'s content index. Bevy's version.
 hashbrown = { version = "0.16.1", default-features = false }
@@ -99,6 +99,8 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 libc = "0.2.189"
 # Detached supervisors and process groups (Unix) or job objects (Windows) for the launcher.
 process-wrap = { version = "10.0.1", default-features = false }
+# Which windowing system the window runs on. Bevy's version, already in `Cargo.lock`.
+raw-window-handle = "0.6.2"
 reqwest = { version = "0.12.24", default-features = false, features = ["json", "rustls-tls"] }
 rfd = "0.17.2"
 rmcp = { version = "3.2.0", default-features = false }

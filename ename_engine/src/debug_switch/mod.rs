@@ -17,8 +17,8 @@ mod registry;
 use bevy::{input::InputSystems, prelude::*};
 
 pub use registry::{
-    DebugSwitchAppExt, DebugSwitchError, DebugSwitchRegistry, DebugSwitchSpec, DebugSwitchTarget,
-    DebugSwitchValue, DebugSwitchWorldExt, KeyChord,
+    DebugSwitchAppExt, DebugSwitchError, DebugSwitchLaunchValues, DebugSwitchRegistry,
+    DebugSwitchSpec, DebugSwitchTarget, DebugSwitchValue, DebugSwitchWorldExt, KeyChord,
 };
 
 /// Where debug keys are applied, in `PreUpdate` after `InputSystems`, so every `Update` reader
@@ -56,6 +56,7 @@ impl Plugin for DebugSwitchPlugin {
             .unwrap_or_default();
         let registry = DebugSwitchRegistry::build(pending);
         app.insert_resource(registry);
+        registry::check_launch_names(app.world());
         command::register(app);
     }
 }
