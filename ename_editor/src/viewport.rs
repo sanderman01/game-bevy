@@ -64,7 +64,15 @@ fn set_scene_camera_viewport(
         return;
     }
     if editor_ui.hidden {
-        cam.viewport = None;
+        let size = window.physical_size();
+        if cam.viewport.as_ref().is_none_or(|viewport| {
+            viewport.physical_position != UVec2::ZERO || viewport.physical_size != size
+        }) {
+            cam.viewport = Some(Viewport {
+                physical_size: size,
+                ..default()
+            });
+        }
         return;
     }
     let scale_factor = window.scale_factor() * zoom_factor.zoom_factor;

@@ -10,6 +10,7 @@ use crate::{
     camera::EditorCamera,
     game_view::GameViewTarget,
     panels::{ActiveViewport, UiState},
+    ui_visibility::EditorUi,
 };
 
 /// The pixel space a step's point is in. Each is the space of a `screenshot.capture` source's
@@ -115,6 +116,17 @@ pub(crate) fn geometry(world: &World, space: Space) -> Result<Geometry, Geometry
             let ui_state = world.get_resource::<UiState>().ok_or(inactive)?;
             if ui_state.active_viewport != ActiveViewport::Game {
                 return Err(inactive);
+            }
+            // With the editor UI hidden the camera renders to the whole window.
+            if world
+                .get_resource::<EditorUi>()
+                .is_some_and(|editor_ui| editor_ui.hidden)
+            {
+                return Ok(Geometry {
+                    min: Vec2::ZERO,
+                    size: window_size.as_vec2(),
+                    image: window_size,
+                });
             }
             let image = world
                 .get_resource::<GameViewTarget>()

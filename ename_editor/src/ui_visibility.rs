@@ -1,10 +1,20 @@
-//! PROOF OF CONCEPT, not for merging: the `editor.ui_hidden` debug switch (F12), which stops
-//! drawing the egui editor so the shown view fills the window. `ENAME_POC_HIDE_UI=1` starts with
-//! it on. See `WINDOW_CONTROL_PLAN.md`.
+//! The `editor.ui_hidden` debug switch (F12): no egui editor, so the shown view fills the window
+//! and a perf run measures the view alone. The Scene View camera takes the whole window, and
+//! the Game View's camera renders straight to it, as in a shipping build. Set it at launch with
+//! the launcher's `debug` option.
+//!
+//! Without the panels nobody computes where the view is, so [`fill_window`] does: the view's
+//! rect is the window, the pointer and keyboard go to the shown view, and the gizmo stands down.
 
-use bevy::prelude::*;
-use bevy_egui::PrimaryEguiContext;
+use bevy::{prelude::*, window::PrimaryWindow};
+use bevy_egui::{EguiZoomFactor, PrimaryEguiContext};
 use ename_engine::debug_switch::{DebugSwitchAppExt, DebugSwitchSpec, KeyChord};
+
+use ename_engine::game_focus::{
+    KeyboardOnGame, KeyboardOnSceneView, PointerInGameView, PointerOverGame,
+};
+
+use crate::panels::{ActiveViewport, UiState};
 
 pub(crate) struct UiVisibilityPlugin;
 
@@ -17,8 +27,7 @@ pub(crate) struct EditorUi {
 
 impl Plugin for UiVisibilityPlugin {
     fn build(&self, app: &mut App) {
-        let hidden = std::env::var_os("ENAME_POC_HIDE_UI").is_some_and(|v| v == "1");
-        app.insert_resource(EditorUi { hidden })
+        app.init_resource::<EditorUi>()
             .register_type::<EditorUi>()
             .add_field_debug_switch::<EditorUi>(
                 DebugSwitchSpec::new(
@@ -29,6 +38,7 @@ impl Plugin for UiVisibilityPlugin {
                 .key(KeyChord::new(KeyCode::F12)),
                 "hidden",
             )
+            .add_systems(PreUpdate, fill_window.run_if(|ui: Res<EditorUi>| ui.hidden))
             .add_systems(
                 PostUpdate,
                 toggle_egui_camera.run_if(resource_changed::<EditorUi>),
@@ -42,4 +52,39 @@ fn toggle_egui_camera(
     mut camera: Single<&mut Camera, With<PrimaryEguiContext>>,
 ) {
     camera.is_active = !ui.hidden;
+}
+
+/// What the panels would have said about the view, with the view filling the window.
+fn fill_window(
+    window: Single<&Window, With<PrimaryWindow>>,
+    zoom: Single<&EguiZoomFactor, With<PrimaryEguiContext>>,
+    mut ui_state: ResMut<UiState>,
+    mut pointer_over_game: ResMut<PointerOverGame>,
+    mut pointer_in_game: ResMut<PointerInGameView>,
+    mut keyboard_on_game: ResMut<KeyboardOnGame>,
+    mut keyboard_on_scene: ResMut<KeyboardOnSceneView>,
+) {
+    // egui points, as the panels measure the rect.
+    let size = window.size() / zoom.zoom_factor;
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.x, size.y));
+    let cursor = window
+        .cursor_position()
+        .map(|position| position / window.size());
+    let game = ui_state.active_viewport == ActiveViewport::Game;
+    if ui_state.viewport_rect != rect || ui_state.pointer_in_viewport != cursor.is_some() {
+        ui_state.viewport_rect = rect;
+        ui_state.pointer_in_viewport = cursor.is_some();
+    }
+    let over_game = game && cursor.is_some();
+    if pointer_over_game.0 != over_game {
+        pointer_over_game.0 = over_game;
+    }
+    pointer_in_game.set_if_neq(PointerInGameView(cursor.filter(|_| game)));
+    let focused = window.focused;
+    if keyboard_on_game.0 != (focused && game) {
+        keyboard_on_game.0 = focused && game;
+    }
+    if keyboard_on_scene.0 != (focused && !game) {
+        keyboard_on_scene.0 = focused && !game;
+    }
 }

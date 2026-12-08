@@ -20,7 +20,7 @@ use bevy::{
 };
 
 use super::{
-    Backend, DisplayMode, DisplayRequest, DisplayState, Unhonoured,
+    Backend, DisplayMode, DisplayRequest, DisplayState, Placement, Unhonoured, WindowPlacer,
     options::{MonitorOption, collect_monitors, monitor_name, resolve_monitor},
 };
 
@@ -41,6 +41,8 @@ pub(super) enum Step {
     Mode(WindowMode),
     Position(WindowPosition),
     Size(UVec2),
+    /// Ask the [`WindowPlacer`] to move the window.
+    Place(Placement),
     /// Wait until the size holds still and, given a monitor, the window is on it.
     Settle {
         on: Option<Entity>,
@@ -63,6 +65,8 @@ pub(super) struct Context<'a> {
     pub(super) monitors: &'a [(Entity, MonitorOption)],
     pub(super) current_monitor: Option<Entity>,
     pub(super) windowed: bool,
+    /// A [`WindowPlacer`] can place the window where the app cannot.
+    pub(super) placer: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -128,6 +132,32 @@ pub(super) fn plan(request: &DisplayRequest, context: &Context) -> Plan {
                 Step::Mode(WindowMode::Fullscreen(selection, video_mode)),
                 Step::Settle { on: target_entity },
             ]);
+        }
+        DisplayMode::Windowed if !context.backend.can_position() && context.placer => {
+            if !context.windowed {
+                steps.extend([Step::Mode(WindowMode::Windowed), Step::Settle { on: None }]);
+            }
+            push_size(steps, request.size);
+            let monitor = target.or_else(|| {
+                context
+                    .monitors
+                    .iter()
+                    .find(|(entity, _)| Some(*entity) == context.current_monitor)
+            });
+            // A resize grows about the window's centre on some compositors, so place after it.
+            if let Some((entity, monitor)) = monitor
+                && (moves || request.size.is_some() || request.position.is_some())
+            {
+                steps.extend([
+                    Step::Place(Placement {
+                        monitor: monitor.name.clone(),
+                        monitor_position: monitor.position,
+                        monitor_size: monitor.size,
+                        position: request.position,
+                    }),
+                    Step::Settle { on: Some(*entity) },
+                ]);
+            }
         }
         DisplayMode::Windowed if !context.backend.can_position() => {
             if request.position.is_some() {
@@ -229,6 +259,7 @@ type PrimaryWindowQuery<'a> = (
 
 pub(super) fn apply_request(
     request: Option<Res<DisplayRequest>>,
+    placer: Option<Res<WindowPlacer>>,
     mut applying: ResMut<Applying>,
     mut state: ResMut<DisplayState>,
     window: Single<PrimaryWindowQuery, With<PrimaryWindow>>,
@@ -257,6 +288,7 @@ pub(super) fn apply_request(
             monitors: &monitors,
             current_monitor: on_monitor.map(|on| on.0),
             windowed: matches!(window.mode, WindowMode::Windowed),
+            placer: placer.is_some(),
         };
         let plan = plan(request, &context);
         debug!("display: applying {request:?} as {:?}", plan.steps);
@@ -279,6 +311,11 @@ pub(super) fn apply_request(
             Step::Mode(mode) => window.mode = mode,
             Step::Position(position) => window.position = position,
             Step::Size(size) => window.resolution.set_physical_resolution(size.x, size.y),
+            Step::Place(placement) => {
+                if let Some(placer) = &placer {
+                    placer.place(&placement);
+                }
+            }
             Step::Settle { on } => {
                 settle.frames += 1;
                 if size == settle.last_size {
@@ -395,6 +432,7 @@ mod tests {
                 monitors: &monitors,
                 current_monitor: Some(SMALL),
                 windowed,
+                placer: false,
             },
         )
     }
@@ -442,6 +480,38 @@ mod tests {
         });
         assert_eq!(Vec::from(plan.steps), expected);
         assert_eq!(plan.unhonoured, [Unhonoured::PositionUnsupported]);
+    }
+
+    #[test]
+    fn a_placer_places_after_sizing_without_borderless() {
+        let monitors = monitors();
+        let size = UVec2::new(1600, 900);
+        let plan = plan(
+            &windowed_on_large(Some(size), None),
+            &Context {
+                backend: Backend::Wayland,
+                monitors: &monitors,
+                current_monitor: Some(SMALL),
+                windowed: true,
+                placer: true,
+            },
+        );
+        let mut expected = Vec::from(size_steps(size));
+        expected.extend([
+            Step::Place(Placement {
+                monitor: "DP-1".into(),
+                monitor_position: IVec2::new(1360, 0),
+                monitor_size: UVec2::new(2560, 1440),
+                position: None,
+            }),
+            Step::Settle { on: Some(LARGE) },
+            Step::CheckMonitor {
+                monitor: LARGE,
+                name: "DP-1".into(),
+            },
+        ]);
+        assert_eq!(Vec::from(plan.steps), expected);
+        assert!(plan.unhonoured.is_empty());
     }
 
     #[test]

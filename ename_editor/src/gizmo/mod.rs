@@ -14,6 +14,7 @@ use crate::{
     capture_sequence::OverlaysHidden,
     input_inject::InputInjector,
     panels::{ActiveViewport, UiState},
+    ui_visibility::EditorUi,
 };
 
 /// Everything the transform gizmo needs: which camera it draws through, when it stands down,
@@ -68,8 +69,12 @@ fn tag_editor_camera_for_gizmo(
 /// takes the Editor Camera's `Msaa` so the two keep sharing one texture.
 ///
 /// Its marker type is private; it is the camera on the gizmo handles' render layers.
+///
+/// It renders only while the Scene View shows with the editor UI: in Game View it would draw over
+/// the game, and a hidden UI is for measuring the view alone.
 fn match_gizmo_overlay_to_editor_camera(
-    editor: Single<&Msaa, With<EditorCamera>>,
+    editor: Single<(&Msaa, &Camera), With<EditorCamera>>,
+    editor_ui: Res<EditorUi>,
     handles: Query<&RenderLayers, With<TransformGizmoMeshMarker>>,
     mut overlays: Query<(&RenderLayers, &mut Camera, &mut Msaa), Without<EditorCamera>>,
 ) {
@@ -83,7 +88,11 @@ fn match_gizmo_overlay_to_editor_camera(
         if !matches!(camera.clear_color, ClearColorConfig::None) {
             camera.clear_color = ClearColorConfig::None;
         }
-        msaa.set_if_neq(**editor);
+        msaa.set_if_neq(*editor.0);
+        let active = editor.1.is_active && !editor_ui.hidden;
+        if camera.is_active != active {
+            camera.is_active = active;
+        }
     }
 }
 
@@ -157,12 +166,15 @@ fn gizmo_keyboard_shortcuts(
 fn sync_gizmo_focus(
     ui_state: Res<UiState>,
     hidden: Option<Res<OverlaysHidden>>,
+    editor_ui: Res<EditorUi>,
     transformable: Query<(), With<Transform>>,
     focused: Query<Entity, With<TransformGizmoFocus>>,
     mut commands: Commands,
 ) {
     let target = match *ui_state.selected_entities.as_slice() {
-        [entity] if hidden.is_none() && transformable.contains(entity) => Some(entity),
+        [entity] if hidden.is_none() && !editor_ui.hidden && transformable.contains(entity) => {
+            Some(entity)
+        }
         _ => None,
     };
 

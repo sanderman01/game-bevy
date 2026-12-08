@@ -13,6 +13,7 @@ mod backend;
 mod camera_sync;
 mod command;
 mod options;
+mod placer;
 mod request;
 mod state;
 
@@ -20,6 +21,7 @@ use bevy::prelude::*;
 
 pub use backend::Backend;
 pub use options::{DisplayOptions, MonitorOption};
+pub use placer::{Placement, WindowPlacer};
 pub use request::{DisplayMode, DisplayRequest, Unhonoured};
 pub use state::DisplayState;
 

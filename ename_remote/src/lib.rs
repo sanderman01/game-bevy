@@ -35,10 +35,11 @@
 //! port. A taken port exits the game with code 3 instead of leaving it silently unreachable. See
 //! [`port`].
 //!
-//! # Window size
+//! # Launch options
 //!
-//! `ENAME_WINDOW_SIZE` (`WIDTHxHEIGHT`, physical pixels) sizes the primary window, so two launches
-//! give the same view sizes. See [`window_size`].
+//! `ENAME_WINDOW_*` place and size the primary window, so two launches give the same view sizes,
+//! and `ENAME_DEBUG` sets debug switches at start. See [`launch`]. On KDE Plasma under Wayland,
+//! KWin scripts place the window and, with `ENAME_WINDOW_BACKGROUND=1`, hand focus back (`kwin`).
 //!
 //! # Run record
 //!
@@ -53,6 +54,9 @@ mod command;
 mod components;
 mod entities;
 mod exit;
+#[cfg(target_os = "linux")]
+mod kwin;
+mod launch;
 mod logs;
 mod overview;
 mod port;
@@ -62,8 +66,6 @@ mod run_id;
 mod run_record;
 mod time;
 mod value_shape;
-mod window_poc;
-mod window_size;
 
 use bevy::{
     app::PluginGroupBuilder,
@@ -126,7 +128,7 @@ impl PluginGroup for RemotePlugins {
             );
 
         let port = port::brp_port();
-        PluginGroupBuilder::start::<Self>()
+        let group = PluginGroupBuilder::start::<Self>()
             .add(remote)
             .add(RemoteHttpPlugin::default().with_port(port))
             // After the HTTP plugin, so its render-world port replaces the default one.
@@ -137,7 +139,10 @@ impl PluginGroup for RemotePlugins {
                 path: run_record::record_path(port),
             })
             .add(exit::ExitPlugin)
-            .add(window_size::WindowSizePlugin)
-            .add(window_poc::WindowPocPlugin)
+            .add(launch::LaunchOptionsPlugin);
+        // KDE Plasma's KWin places the window and hands focus back where winit cannot.
+        #[cfg(target_os = "linux")]
+        let group = group.add(kwin::KwinPlugin);
+        group
     }
 }

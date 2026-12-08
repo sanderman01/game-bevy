@@ -135,7 +135,7 @@ fn resize_game_view(
         return;
     }
 
-    // PoC: with the editor UI hidden the stage camera draws straight into the window, as in a
+    // With the editor UI hidden the stage camera draws straight into the window, as in a
     // shipping build.
     if editor_ui.hidden {
         if !matches!(&*render_target, RenderTarget::Window(WindowRef::Primary)) {
