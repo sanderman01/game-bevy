@@ -1,0 +1,51 @@
+.gitignore
+  s_43baef26cce3e1::t_d0721bb40046c5 39-41
+ename_engine/src/perf/sample.rs
+  s_43baef26cce3e1::t_961ee25b6f5f8b 43
+  s_43baef26cce3e1::t_1593a279bb450b 492-493,813-822,833-866
+  s_43baef26cce3e1::t_f64a0f01b00e62 867-868
+ename_mcp/src/launch/mod.rs
+  s_43baef26cce3e1::t_2cb4758dbb7383 22,92-97,163,199-213,257-259,261,273-274,290-296,298,567-570,578
+ename_engine/src/perf/mod.rs
+  s_43baef26cce3e1::t_1593a279bb450b 40-48,108
+ename_mcp/src/launch/window.rs
+  s_43baef26cce3e1::t_2cb4758dbb7383 51-53,143-179,222-227,276-279,282,307-319
+  s_43baef26cce3e1::t_59507efc4d0d0d 220-221,237-239,300
+  s_43baef26cce3e1::t_eef2b271595d6e 1-50,54-142,180-219,228-236,240-275,280-281,283-299,301-306,320-359
+ename_mcp/src/launch/supervise.rs
+  s_43baef26cce3e1::t_2cb4758dbb7383 325-327
+ename_mcp/src/server/session_tests.rs
+  s_43baef26cce3e1::t_c0072608643d8e 301-302
+ename_engine/src/perf/report.rs
+  s_43baef26cce3e1::t_1593a279bb450b 121-124,327-331,532-533
+docs/agent-tools.md
+  s_43baef26cce3e1::t_dac933e78b299b 91-134,507-529,832-836
+  s_43baef26cce3e1::t_7c627026327a82 837
+ename_mcp/src/launch/control.rs
+  s_43baef26cce3e1::t_2cb4758dbb7383 132,146-152,221-225,259
+ename_editor/src/ui_visibility.rs
+  s_43baef26cce3e1::t_961ee25b6f5f8b 11-14,47,60-76
+  s_43baef26cce3e1::t_5a0e90d05e2d16 77-78
+ename_mcp/src/launch/cli.rs
+  s_43baef26cce3e1::t_59507efc4d0d0d 16-19,26-29,76-77,92-93,132-164,180-181,219-225,313-314,379-386,402-410
+Cargo.lock
+  s_43baef26cce3e1::t_1d4cb15bc779fd 3272
+ename_mcp/Cargo.toml
+  s_43baef26cce3e1::t_1d97b01cf8ea89 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e6055a74bfc9504d10535f73516c479ccd45df18",
+  "prompts": {},
+  "sessions": {
+    "s_43baef26cce3e1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "926cd5b8-3bac-4b0f-8afc-2a741d7b4e36",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
