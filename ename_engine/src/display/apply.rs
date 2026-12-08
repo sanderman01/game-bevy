@@ -15,7 +15,7 @@ use bevy::{
     prelude::*,
     window::{
         Monitor, MonitorSelection, OnMonitor, PrimaryMonitor, PrimaryWindow, RawHandleWrapper,
-        VideoModeSelection, WindowMode, WindowPosition,
+        VideoModeSelection, WindowMode, WindowMoved, WindowPosition,
     },
 };
 
@@ -32,8 +32,6 @@ const STABLE_FRAMES: u32 = 6;
 const MAX_SETTLE_FRAMES: u32 = 180;
 /// Frames to wait for monitors and the window handle before planning without them.
 const MAX_WAIT_FRAMES: u32 = 120;
-/// How often a size that did not stick is written again.
-const SIZE_RETRIES: u8 = 2;
 
 /// One change to the window, or a wait for it to take effect.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,11 +45,11 @@ pub(super) enum Step {
     Settle {
         on: Option<Entity>,
     },
-    /// Write the size again if it did not stick; after the last try, report it clamped.
-    CheckSize {
-        size: UVec2,
-        retries: u8,
-    },
+    /// Report the size clamped if the window manager gave another one. Under X11 the size is
+    /// written once more when the window manager answered with a changed size: KWin bounds the
+    /// first resize after a move by the screen the window came from. Not when it answered with
+    /// no change: X11 sends no event for that, so `Window` would keep a size the window lacks.
+    CheckSize(UVec2),
     /// Report the monitor not reached if the window is not on it.
     CheckMonitor {
         monitor: Entity,
@@ -137,26 +135,35 @@ pub(super) fn plan(request: &DisplayRequest, context: &Context) -> Plan {
             if !context.windowed {
                 steps.extend([Step::Mode(WindowMode::Windowed), Step::Settle { on: None }]);
             }
-            push_size(steps, request.size);
             let monitor = target.or_else(|| {
                 context
                     .monitors
                     .iter()
                     .find(|(entity, _)| Some(*entity) == context.current_monitor)
             });
-            // A resize grows about the window's centre on some compositors, so place after it.
-            if let Some((entity, monitor)) = monitor
-                && (moves || request.size.is_some() || request.position.is_some())
-            {
-                steps.extend([
-                    Step::Place(Placement {
-                        monitor: monitor.name.clone(),
-                        monitor_position: monitor.position,
-                        monitor_size: monitor.size,
-                        position: request.position,
-                    }),
-                    Step::Settle { on: Some(*entity) },
-                ]);
+            let place = monitor
+                .filter(|_| {
+                    target.is_some() || request.size.is_some() || request.position.is_some()
+                })
+                .map(|(entity, monitor)| {
+                    [
+                        Step::Place(Placement {
+                            monitor: monitor.name.clone(),
+                            monitor_position: monitor.position,
+                            monitor_size: monitor.size,
+                            position: request.position,
+                        }),
+                        Step::Settle { on: Some(*entity) },
+                    ]
+                });
+            // Onto the monitor first, so its work area bounds the size; again after the resize,
+            // which grows about the window's centre on some compositors.
+            if let Some(place) = place.as_ref().filter(|_| request.size.is_some()) {
+                steps.extend(place.clone());
+            }
+            push_size(steps, request.size);
+            if let Some(place) = place {
+                steps.extend(place);
             }
         }
         DisplayMode::Windowed if !context.backend.can_position() => {
@@ -178,8 +185,9 @@ pub(super) fn plan(request: &DisplayRequest, context: &Context) -> Plan {
             if !context.windowed {
                 steps.extend([Step::Mode(WindowMode::Windowed), Step::Settle { on: None }]);
             }
-            // Onto the monitor first, so the size is clamped by the right work area.
-            if moves && let Some((entity, monitor)) = target {
+            // Onto the monitor first, so the size is clamped by the right work area. Even when
+            // the window says it is there already: at startup that can be wrong.
+            if let Some((entity, monitor)) = target {
                 steps.extend([
                     Step::Position(WindowPosition::At(monitor.position)),
                     Step::Settle { on: Some(*entity) },
@@ -199,7 +207,7 @@ pub(super) fn plan(request: &DisplayRequest, context: &Context) -> Plan {
                     Step::Position(WindowPosition::At(base + offset)),
                     Step::Settle { on: None },
                 ]),
-                None if moves => steps.extend([
+                None if target.is_some() => steps.extend([
                     Step::Position(WindowPosition::Centered(selection)),
                     Step::Settle { on: None },
                 ]),
@@ -221,10 +229,7 @@ fn push_size(steps: &mut VecDeque<Step>, size: Option<UVec2>) {
         steps.extend([
             Step::Size(size),
             Step::Settle { on: None },
-            Step::CheckSize {
-                size,
-                retries: SIZE_RETRIES,
-            },
+            Step::CheckSize(size),
         ]);
     }
 }
@@ -241,6 +246,10 @@ pub(super) struct Applying {
     waited: u32,
     steps: VecDeque<Step>,
     settle: Settle,
+    /// A position was written and the platform has not reported the window moved since. Where
+    /// winit guesses the monitor from the requested position (X11), only the move event says
+    /// the window is there.
+    awaiting_move: bool,
     unhonoured: Vec<Unhonoured>,
 }
 
@@ -252,6 +261,7 @@ struct Settle {
 }
 
 type PrimaryWindowQuery<'a> = (
+    Entity,
     &'a mut Window,
     Option<&'a OnMonitor>,
     Option<&'a RawHandleWrapper>,
@@ -264,8 +274,9 @@ pub(super) fn apply_request(
     mut state: ResMut<DisplayState>,
     window: Single<PrimaryWindowQuery, With<PrimaryWindow>>,
     monitors: Query<(Entity, &Monitor, Has<PrimaryMonitor>)>,
+    mut moved: MessageReader<WindowMoved>,
 ) {
-    let (mut window, on_monitor, handle) = window.into_inner();
+    let (window_entity, mut window, on_monitor, handle) = window.into_inner();
     if let Some(request) = request.filter(|request| request.is_changed()) {
         applying.started += 1;
         applying.pending = Some(request.clone());
@@ -277,6 +288,7 @@ pub(super) fn apply_request(
     }
 
     if let Some(request) = &applying.pending {
+        let backend = handle.map_or(Backend::Unknown, Backend::from_handle);
         let ready = !monitors.is_empty() && handle.is_some();
         if !ready && applying.waited < MAX_WAIT_FRAMES {
             applying.waited += 1;
@@ -284,14 +296,14 @@ pub(super) fn apply_request(
         }
         let monitors = collect_monitors(&monitors);
         let context = Context {
-            backend: handle.map_or(Backend::Unknown, Backend::from_handle),
+            backend,
             monitors: &monitors,
             current_monitor: on_monitor.map(|on| on.0),
             windowed: matches!(window.mode, WindowMode::Windowed),
             placer: placer.is_some(),
         };
         let plan = plan(request, &context);
-        debug!("display: applying {request:?} as {:?}", plan.steps);
+        info!("display: applying {request:?} as {:?}", plan.steps);
         applying.steps = plan.steps;
         applying.unhonoured = plan.unhonoured;
         applying.pending = None;
@@ -303,13 +315,20 @@ pub(super) fn apply_request(
     let Applying {
         steps,
         settle,
+        awaiting_move,
         unhonoured,
         ..
     } = &mut *applying;
+    if moved.read().any(|moved| moved.window == window_entity) {
+        *awaiting_move = false;
+    }
     while let Some(step) = steps.front().cloned() {
         match step {
             Step::Mode(mode) => window.mode = mode,
-            Step::Position(position) => window.position = position,
+            Step::Position(position) => {
+                *awaiting_move = window.position != position;
+                window.position = position;
+            }
             Step::Size(size) => window.resolution.set_physical_resolution(size.x, size.y),
             Step::Place(placement) => {
                 if let Some(placer) = &placer {
@@ -327,7 +346,8 @@ pub(super) fn apply_request(
                 let on_target = on.is_none_or(|on| current_monitor == Some(on));
                 let settled = settle.frames >= MIN_SETTLE_FRAMES
                     && settle.stable >= STABLE_FRAMES
-                    && on_target;
+                    && on_target
+                    && !*awaiting_move;
                 if !settled && settle.frames < MAX_SETTLE_FRAMES {
                     // `bevy_winit` refreshes `OnMonitor` only for a changed window.
                     if on.is_some() {
@@ -336,32 +356,13 @@ pub(super) fn apply_request(
                     break;
                 }
                 *settle = Settle::default();
+                *awaiting_move = false;
             }
-            Step::CheckSize { size: wanted, .. } if wanted == size => {}
-            Step::CheckSize {
-                size: wanted,
-                retries,
-            } => {
-                steps.pop_front();
-                if retries > 0 {
-                    for step in [
-                        Step::CheckSize {
-                            size: wanted,
-                            retries: retries - 1,
-                        },
-                        Step::Settle { on: None },
-                        Step::Size(wanted),
-                    ] {
-                        steps.push_front(step);
-                    }
-                } else {
-                    unhonoured.push(Unhonoured::SizeClamped {
-                        requested: wanted,
-                        actual: size,
-                    });
-                }
-                continue;
-            }
+            Step::CheckSize(wanted) if wanted == size => {}
+            Step::CheckSize(wanted) => unhonoured.push(Unhonoured::SizeClamped {
+                requested: wanted,
+                actual: size,
+            }),
             Step::CheckMonitor { monitor, .. } if current_monitor == Some(monitor) => {}
             Step::CheckMonitor { name, .. } => {
                 let actual = monitors
@@ -450,10 +451,7 @@ mod tests {
         [
             Step::Size(size),
             Step::Settle { on: None },
-            Step::CheckSize {
-                size,
-                retries: SIZE_RETRIES,
-            },
+            Step::CheckSize(size),
         ]
     }
 
@@ -496,8 +494,7 @@ mod tests {
                 placer: true,
             },
         );
-        let mut expected = Vec::from(size_steps(size));
-        expected.extend([
+        let place = [
             Step::Place(Placement {
                 monitor: "DP-1".into(),
                 monitor_position: IVec2::new(1360, 0),
@@ -505,11 +502,14 @@ mod tests {
                 position: None,
             }),
             Step::Settle { on: Some(LARGE) },
-            Step::CheckMonitor {
-                monitor: LARGE,
-                name: "DP-1".into(),
-            },
-        ]);
+        ];
+        let mut expected = Vec::from(place.clone());
+        expected.extend(size_steps(size));
+        expected.extend(place);
+        expected.extend([Step::CheckMonitor {
+            monitor: LARGE,
+            name: "DP-1".into(),
+        }]);
         assert_eq!(Vec::from(plan.steps), expected);
         assert!(plan.unhonoured.is_empty());
     }
@@ -610,10 +610,11 @@ mod tests {
 
     /// Runs `apply_request` against a window that never takes the requested size.
     #[test]
-    fn a_size_that_does_not_stick_is_retried_then_reported() {
+    fn a_size_that_does_not_stick_is_reported_and_not_rewritten() {
         let mut app = App::new();
         app.init_resource::<Applying>()
             .init_resource::<DisplayState>()
+            .add_message::<WindowMoved>()
             .add_systems(Update, apply_request);
         let window = app
             .world_mut()
@@ -659,7 +660,7 @@ mod tests {
         }
         let state = app.world().resource::<DisplayState>();
         assert!(!state.applying);
-        assert_eq!(writes, 1 + SIZE_RETRIES as usize);
+        assert_eq!(writes, 1);
         assert_eq!(
             state.unhonoured,
             [Unhonoured::SizeClamped {

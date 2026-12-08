@@ -131,7 +131,10 @@ options is in `window_get` (below) and `debug_get`.
 On KDE Plasma under Wayland, KWin scripts place the window exactly and hand focus back, so the
 window never covers what you are doing for more than an instant. Elsewhere on Wayland the window
 cannot be placed: a monitor change goes through borderless fullscreen and back, and may fail
-(`monitor_not_reached`). X11, Windows and macOS place windows themselves.
+(`monitor_not_reached`). X11, Windows and macOS place windows themselves. Under X11 (XWayland,
+`env: {"WAYLAND_DISPLAY": ""}`) KWin clamps the first resize after a monitor change to the screen
+the window came from: the result says `size_clamped`, and a second `window_set` with the size
+fixes it.
 
 **States.** `stopped`, `building`, `build_failed` (with `errors` in `path:line:col: error[...]`
 form), `starting`, `ready`, `exited` (with `exit` and, for an error code or a crash, `crash` with
