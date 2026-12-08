@@ -129,6 +129,7 @@ impl Launcher {
     }
 
     pub async fn start(&self, request: LaunchRequest, caller: &Caller) -> anyhow::Result<Status> {
+        self.check_launch_options(&request)?;
         let instance = self.instance(&request.instance)?;
         let deadline = Instant::now() + request.wait;
 
@@ -140,6 +141,13 @@ impl Launcher {
         let launch = LaunchParams::default().merged(request.update.clone());
         self.launch_new(&instance, &request, launch, caller, deadline)
             .await
+    }
+
+    /// Refuses an unknown preset or a broken `ename.local.toml` now, not after the build.
+    fn check_launch_options(&self, request: &LaunchRequest) -> anyhow::Result<()> {
+        self.project
+            .launch_options(&LaunchParams::default().merged(request.update.clone()))
+            .map(drop)
     }
 
     /// Starts a new run on an instance where nothing of ours runs.
@@ -210,7 +218,11 @@ impl Launcher {
             status.add_note("joined the launch in progress.");
         }
         let update = &request.update;
-        if update.env.is_some() || update.features.is_some() || update.window_size.is_some() {
+        if update.env.is_some()
+            || update.features.is_some()
+            || !update.window.is_empty()
+            || update.preset.is_some()
+        {
             status
                 .add_note("launch params do not change a running game; game_restart applies them.");
         }
@@ -244,6 +256,7 @@ impl Launcher {
     }
 
     pub async fn restart(&self, request: LaunchRequest, caller: &Caller) -> anyhow::Result<Status> {
+        self.check_launch_options(&request)?;
         let instance = self.instance(&request.instance)?;
         let deadline = Instant::now() + request.wait;
         let state = instance.read()?.filter(State::is_this_boot);

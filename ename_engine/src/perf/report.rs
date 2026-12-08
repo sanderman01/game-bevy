@@ -118,6 +118,10 @@ pub(crate) struct Context {
     pub occluded: bool,
     pub present_mode: Option<PresentMode>,
     pub refresh_ms: Option<f64>,
+    /// The monitor the window was on, by name.
+    pub monitor: Option<String>,
+    /// [`PerfNotes::notes`](super::PerfNotes), as last seen.
+    pub notes: BTreeMap<&'static str, String>,
     /// The device has `TIMESTAMP_QUERY`.
     pub gpu_available: bool,
     pub load: Option<Load>,
@@ -320,6 +324,11 @@ pub(crate) struct SampleResult {
     pub present_mode: Option<&'static str>,
     /// The monitor's refresh interval.
     pub refresh_ms: Option<f64>,
+    /// The monitor the window was on, by name.
+    pub monitor: Option<String>,
+    /// What other parts of the game report about the conditions, such as `editor_ui`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<&'static str, String>,
     /// Main loop interval (`Time<Real>::delta`), hitches removed.
     pub frame_ms: Option<SeriesOut>,
     /// Wall time of the main schedules.
@@ -520,6 +529,8 @@ pub(crate) fn report(sampled: &Sampled, detail: Detail) -> (SampleResult, Aggreg
         occluded: context.occluded,
         present_mode: context.present_mode.map(present_mode_name),
         refresh_ms: context.refresh_ms.map(round2),
+        monitor: context.monitor.clone(),
+        notes: context.notes.clone(),
         frame_ms: frame.stat.map(|s| series_out(s, true)),
         cpu_main_ms: cpu_main.stat.map(|s| series_out(s, false)),
         render_wall_ms: render_wall.stat.map(|s| series_out(s, false)),

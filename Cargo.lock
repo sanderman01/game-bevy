@@ -3269,6 +3269,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "windows",

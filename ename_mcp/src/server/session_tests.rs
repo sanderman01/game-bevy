@@ -298,6 +298,8 @@ fn empty_lifecycle(root: &std::path::Path) -> super::Lifecycle {
         config: crate::launch::LaunchConfig {
             package: "editor".to_owned(),
             features: Vec::new(),
+            defaults: Default::default(),
+            presets: Default::default(),
             binary: "editor".to_owned(),
         },
     };

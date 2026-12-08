@@ -19,6 +19,7 @@ mod settle;
 mod spawn;
 mod state;
 pub mod supervise;
+pub mod window;
 
 use std::{
     collections::BTreeMap,
@@ -88,6 +89,12 @@ pub struct LaunchConfig {
     pub package: String,
     #[serde(default)]
     pub features: Vec<String>,
+    /// Launch options every launch of this workspace starts from; see [`window`].
+    #[serde(default)]
+    pub defaults: window::WindowOptions,
+    /// Named launch options, chosen with `preset`.
+    #[serde(default)]
+    pub presets: BTreeMap<String, window::WindowOptions>,
     /// The package's binary name, from its targets.
     #[serde(skip)]
     pub binary: String,
@@ -153,6 +160,7 @@ impl Project {
                     metadata.workspace_root.display()
                 )
             })?;
+        window::check_keys(&table, "`[workspace.metadata.ename.launch]`")?;
         let mut config: LaunchConfig = serde_json::from_value(table)
             .context("`[workspace.metadata.ename.launch]` needs `package` and `features`")?;
         let package = metadata
@@ -186,6 +194,21 @@ impl Project {
         self.target_directory
             .join("ename-launch")
             .join(workspace_key(&self.workspace_root))
+    }
+
+    /// The window and debug options a launch with `params` runs with, from every layer.
+    pub fn launch_options(&self, params: &LaunchParams) -> anyhow::Result<window::WindowOptions> {
+        let builtin = window::builtin();
+        let project = window::Layer {
+            defaults: self.config.defaults.clone(),
+            presets: self.config.presets.clone(),
+        };
+        let local = window::local(&self.workspace_root)?;
+        window::resolve(
+            &[&builtin, &project, &local],
+            params.preset.as_deref(),
+            &params.window,
+        )
     }
 
     /// The binary cargo builds for the editor, in the dev profile.
@@ -231,9 +254,11 @@ pub struct LaunchParams {
     /// Extra cargo features for the editor package, e.g. ["trace"], added to the workspace's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
-    /// The editor window's size in physical pixels, [width, height]. Passed as ENAME_WINDOW_SIZE.
+    #[serde(flatten)]
+    pub window: window::WindowOptions,
+    /// A named set of launch options, such as "perf".
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_size: Option<[u32; 2]>,
+    pub preset: Option<String>,
     /// Wait for the game to settle (`wait.settled`) after it is ready.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settle: bool,
@@ -245,7 +270,8 @@ impl LaunchParams {
         Self {
             env: update.env.unwrap_or_else(|| self.env.clone()),
             features: update.features.unwrap_or_else(|| self.features.clone()),
-            window_size: update.window_size.or(self.window_size),
+            window: self.window.replaced_by(&update.window),
+            preset: update.preset.or_else(|| self.preset.clone()),
             settle: update.settle.unwrap_or(self.settle),
         }
     }
@@ -261,10 +287,15 @@ pub struct LaunchUpdate {
     /// Extra cargo features for the editor package, e.g. ["trace"].
     #[serde(default)]
     pub features: Option<Vec<String>>,
-    /// The editor window's size in physical pixels, [width, height]. With the same dock layout,
-    /// the same size gives the same view sizes, so captures from two launches compare.
+    /// Window placement and debug switch values. game_restart keeps the previous launch's for
+    /// each one omitted.
+    #[serde(flatten)]
+    pub window: window::WindowOptions,
+    /// A named set of launch options under the explicit ones: "perf" is the performance
+    /// standard (editor UI hidden, windowed 1600x900 on the largest monitor). The workspace's
+    /// Cargo.toml and an untracked ename.local.toml may change or add presets.
     #[serde(default)]
-    pub window_size: Option<[u32; 2]>,
+    pub preset: Option<String>,
     /// After ready, wait for loading and streaming to finish (`wait.settled`) within the same
     /// wait. Defaults to false.
     #[serde(default)]
@@ -533,7 +564,10 @@ mod tests {
     fn restart_params_replace_only_what_is_given() {
         let first = LaunchParams {
             env: [("A".to_owned(), "1".to_owned())].into(),
-            window_size: Some([800, 600]),
+            window: window::WindowOptions {
+                window_size: Some([800, 600]),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let second = first.merged(LaunchUpdate {
@@ -541,7 +575,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(second.env, first.env);
-        assert_eq!(second.window_size, Some([800, 600]));
+        assert_eq!(second.window.window_size, Some([800, 600]));
         assert_eq!(second.features, ["trace"]);
     }
 }

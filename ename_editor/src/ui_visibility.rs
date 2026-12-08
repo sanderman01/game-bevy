@@ -8,7 +8,10 @@
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::{EguiZoomFactor, PrimaryEguiContext};
-use ename_engine::debug_switch::{DebugSwitchAppExt, DebugSwitchSpec, KeyChord};
+use ename_engine::{
+    debug_switch::{DebugSwitchAppExt, DebugSwitchSpec, KeyChord},
+    perf::PerfNotes,
+};
 
 use ename_engine::game_focus::{
     KeyboardOnGame, KeyboardOnSceneView, PointerInGameView, PointerOverGame,
@@ -41,7 +44,7 @@ impl Plugin for UiVisibilityPlugin {
             .add_systems(PreUpdate, fill_window.run_if(|ui: Res<EditorUi>| ui.hidden))
             .add_systems(
                 PostUpdate,
-                toggle_egui_camera.run_if(resource_changed::<EditorUi>),
+                (toggle_egui_camera, note_for_perf).run_if(resource_changed::<EditorUi>),
             );
     }
 }
@@ -52,6 +55,25 @@ fn toggle_egui_camera(
     mut camera: Single<&mut Camera, With<PrimaryEguiContext>>,
 ) {
     camera.is_active = !ui.hidden;
+}
+
+/// Perf samples say whether the editor UI was drawn, and warn when it was: egui costs about as
+/// much main-thread time as the rest of a dev build's frame.
+fn note_for_perf(ui: Res<EditorUi>, notes: Option<ResMut<PerfNotes>>) {
+    let Some(mut notes) = notes else {
+        return;
+    };
+    let state = if ui.hidden { "hidden" } else { "shown" };
+    notes.notes.insert("editor_ui", state.to_owned());
+    if ui.hidden {
+        notes.warnings.remove("editor_ui_shown");
+    } else {
+        notes.warnings.insert(
+            "editor_ui_shown",
+            "the editor UI was drawn; its egui cost is in the numbers and the view is a tab, not              the window. Set `editor.ui_hidden` (debug_set) or launch with preset \"perf\""
+                .to_owned(),
+        );
+    }
 }
 
 /// What the panels would have said about the view, with the view filling the window.

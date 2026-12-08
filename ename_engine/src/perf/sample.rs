@@ -40,6 +40,7 @@ use crate::{
         Call, CommandAppExt, CommandError, CommandSpec, JobCancelRequested, JobHandle, JobWork,
         Jobs, Length, OnCancel, parse_timecode,
     },
+    display::{DisplayMode, DisplayState},
     wait::{Activity, SettleGate, SettleParams, SettleTimedOut, Settled, WaitSystems},
 };
 
@@ -488,6 +489,8 @@ struct ViewState<'w, 's> {
     monitors: Query<'w, 's, (&'static Monitor, Has<PrimaryMonitor>)>,
     occlusion: Res<'w, WindowOcclusion>,
     overlay: Res<'w, PerfOverlay>,
+    display: Option<Res<'w, DisplayState>>,
+    notes: Option<Res<'w, super::PerfNotes>>,
     #[cfg(not(target_arch = "wasm32"))]
     recordings: Query<'w, 's, (), With<crate::video::VideoRequest>>,
 }
@@ -807,12 +810,58 @@ fn observe_frame(context: &mut Context, view: &ViewState) {
             "the statistics panel (`overlay.stats`) was on; its UI and text cost is in the numbers",
         );
     }
+    if let Some(notes) = &view.notes {
+        context.notes.clone_from(&notes.notes);
+        for (kind, message) in &notes.warnings {
+            context.warnings.add(kind, message.clone());
+        }
+    }
+    if let Some(display) = &view.display {
+        context.monitor.clone_from(&display.monitor);
+        display_warnings(context, display);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if !view.recordings.is_empty() {
         context.warnings.add(
             "video_recording",
             "a video recording ran during the sample; its readback and encoder cost is in the \
              numbers",
+        );
+    }
+}
+
+/// A window still changing, or not the size it was asked to be.
+fn display_warnings(context: &mut Context, display: &DisplayState) {
+    if display.applying {
+        context.warnings.add(
+            "window_changing",
+            "the window was still changing mode, monitor or size during the sample",
+        );
+    }
+    let Some(request) = &display.request else {
+        return;
+    };
+    if request.mode == DisplayMode::Windowed
+        && let Some(size) = request.size
+        && size != display.size
+    {
+        context.warnings.add(
+            "window_size_differs",
+            format!(
+                "the window is {}x{}, not the requested {}x{}, so views are not the standard                  size; see `window.get`",
+                display.size.x, display.size.y, size.x, size.y
+            ),
+        );
+    }
+    if let Some(monitor) = &request.monitor
+        && !display.unhonoured.is_empty()
+    {
+        context.warnings.add(
+            "window_request_unmet",
+            format!(
+                "the window request (monitor {monitor}) was not fully honoured: {:?}",
+                display.unhonoured
+            ),
         );
     }
 }

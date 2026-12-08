@@ -37,6 +37,15 @@ use records::{PerfCounters, RecordReceiver};
 #[reflect(Component)]
 pub struct PerfViewLabel(pub Cow<'static, str>);
 
+/// What other crates say about the conditions a perf sample runs under: `notes` are reported as
+/// they are (the editor's `editor_ui: "hidden"`), `warnings` join the sample's warnings by kind.
+/// Each crate keeps its own entries current.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct PerfNotes {
+    pub notes: std::collections::BTreeMap<&'static str, String>,
+    pub warnings: std::collections::BTreeMap<&'static str, String>,
+}
+
 /// Keeps perf timing and records on while it exists. A perf job puts it on its work entity.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default)]
 #[reflect(Component, Default)]
@@ -96,6 +105,7 @@ impl Plugin for PerfPlugin {
         app.register_type::<PerfViewLabel>()
             .register_type::<PerfDemandHolder>()
             .init_resource::<PerfDemand>()
+            .init_resource::<PerfNotes>()
             .init_resource::<PerfFrame>()
             .insert_resource(support)
             .insert_resource(RecordReceiver::new(receiver))

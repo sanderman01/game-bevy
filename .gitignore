@@ -36,3 +36,6 @@ rust-project.json
 
 # Lock file of the viewpoints file's locked read-modify-write.
 /viewpoints.ron.lock
+
+# Per-machine launch options for the game launcher (docs/agent-tools.md).
+/ename.local.toml

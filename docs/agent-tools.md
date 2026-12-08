@@ -88,11 +88,50 @@ them to confirm, then build, then the user enables it again. The warning says so
 | `game_status` | `cargo game status` | Report the state; `wait_seconds` waits out a build or startup. |
 
 Launch params: `instance`, `port`, `env` (e.g. `{"AIRSHIP_DIAGNOSTICS": "1"}`), `features`,
-`window_size`, `wait_seconds` (0 to 50, default 50). `window_size` sets the editor window's size in
-physical pixels (`ENAME_WINDOW_SIZE`); with the same dock layout it gives the same view sizes, so
-captures from two launches compare. A window manager that refuses the size wins. `settle: true` (`--settle`)
-runs `wait_settled` once the game is ready, within the same wait, and says how it went in the
-`note`; a game that does not settle in time still counts as started.
+`wait_seconds` (0 to 50, default 50), the window and debug options below, and `preset`.
+`settle: true` (`--settle`) runs `wait_settled` once the game is ready, within the same wait, and
+says how it went in the `note`; a game that does not settle in time still counts as started.
+
+### Window and debug options at launch
+
+| Param | CLI | Does |
+| --- | --- | --- |
+| `window_mode` | `--window-mode` | `windowed`, `borderless` or `fullscreen` (exclusive; borderless on Wayland). |
+| `window_monitor` | `--window-monitor` | A monitor name such as `DP-1` (`window_get` lists them), `primary` or `largest`. |
+| `window_size` | `--window-size WxH` | Inner size in physical pixels; the video mode for fullscreen. |
+| `window_position` | `--window-position X,Y` | Windowed: top-left from the monitor's top-left. |
+| `window_background` | `--window-background` | Hand focus back to the window the user is in, which stays on top (KDE Plasma on Wayland). |
+| `debug` | `--debug NAME=VALUE` | Debug switch launch values, e.g. `{"editor.ui_hidden": true}`; what `debug_reset` restores. |
+| `preset` | `--preset` | A named set of the options above, under the explicit ones. |
+
+The same size and dock layout give the same view sizes, so captures and perf samples from two
+launches compare. Every launch starts from defaults in layers, later ones winning field by field
+(`debug` merges by switch name):
+
+1. Built into the launcher: `window_background: true`, and preset `perf`, the performance
+   standard: `editor.ui_hidden`, windowed 1600x900 on the `largest` monitor.
+2. The workspace's `Cargo.toml`: `[workspace.metadata.ename.launch.defaults]` and
+   `[workspace.metadata.ename.launch.presets.<name>]`. A game project overrides the engine here.
+3. `ename.local.toml` at the workspace root, untracked, for this machine:
+
+   ```toml
+   [launch.defaults]
+   window_monitor = "HDMI-A-2"   # keep agent launches off the screen I watch
+
+   [launch.presets.perf]
+   window_monitor = "DP-1"
+   ```
+
+4. What the call passes. Use this when the user asks for something else for a run.
+
+`game_restart` keeps each option you leave out (`debug` is replaced as a whole). An unknown preset
+or a mistyped key in a file fails the call before anything builds. What the game made of the
+options is in `window_get` (below) and `debug_get`.
+
+On KDE Plasma under Wayland, KWin scripts place the window exactly and hand focus back, so the
+window never covers what you are doing for more than an instant. Elsewhere on Wayland the window
+cannot be placed: a monitor change goes through borderless fullscreen and back, and may fail
+(`monitor_not_reached`). X11, Windows and macOS place windows themselves.
 
 **States.** `stopped`, `building`, `build_failed` (with `errors` in `path:line:col: error[...]`
 form), `starting`, `ready`, `exited` (with `exit` and, for an error code or a crash, `crash` with
@@ -465,6 +504,29 @@ Cancelling it with `job_cancel` only stops the wait: the view has already change
 These are editor commands, so a binary without the editor has no `editor_*` tools, and
 `command_call` reports `unknown_command`.
 
+### Hiding the editor UI
+
+The debug switch `editor.ui_hidden` (F12) stops drawing the editor's egui UI. The shown view then
+fills the window: Scene View's camera gets the whole window, and the stage camera renders straight
+to the window instead of the Game View tab's image, as in a shipping build. The transform gizmo
+stands down. Input tools and screenshot sources keep working with the window as the view.
+Launch with `debug: {"editor.ui_hidden": true}`, or `preset: "perf"`. After switching view while
+hidden, capture with `settle: {}`: the camera's new target compiles new pipelines.
+
+## The window
+
+`window_get` returns `state`, the primary window now (`backend` such as `wayland` or `x11`,
+`mode`, `size`, `monitor`, `position` where the platform tells it, `applying`, the last `request`
+and what it left `unhonoured`), and `options`, the monitors with the `window_sizes` that fit
+each and the `fullscreen_sizes` it offers (Wayland reports only the current one).
+
+`window_set` takes `mode`, `monitor`, `size` and `position`, as at launch, plus
+`timeout_seconds` (default 10). Left-out fields keep the current mode, monitor and size. It is a
+job: it returns once the window settled, with `state`. Anything the platform did not do is in
+`unhonoured` (`monitor_unknown`, `position_unsupported`, `exclusive_unsupported`,
+`video_mode_unavailable`, `size_ignored`, `size_clamped`, `monitor_not_reached`); a size larger
+than the monitor's work area is clamped by the window manager.
+
 ## Placing the camera
 
 `camera_look_at` places a camera in one call and returns the pose read back from it:
@@ -766,6 +828,12 @@ windows run back to back. `settle` takes `wait_settled`'s params; then the frame
 steady (the median of the last 30 frames within 5 % of the 30 before, for at most 5 s), then
 `warmup_frames` are dropped. `skip_settle: true` skips both. `detail: "full"` lists every pass and
 every diagnostic instead of the top 10 passes by GPU time and the registered counters.
+
+For numbers that compare, launch with `preset: "perf"` (editor UI hidden, windowed 1600x900 on
+the largest monitor) and keep the machine's monitor in `ename.local.toml`; see "Window and debug
+options at launch". The result's `window`, `monitor`, `views` sizes and `notes.editor_ui` say
+what was measured, and it warns `editor_ui_shown`, `window_size_differs` (the window is not the
+size the launch asked for), `window_request_unmet` and `window_changing`.
 
 It is a job. Settle plus three 5 s windows can pass the 50 s tool wait; call `job_wait` again.
 Progress says `phase` (`settling`, `sampling`, `waiting_gpu`), `run` and `of`, and while settling

@@ -13,14 +13,20 @@ use std::{
 
 use super::{
     Caller, DEFAULT_INSTANCE, GameState, LaunchRequest, LaunchUpdate, Launcher, Project, Status,
-    control::ExternalGame, is_valid_owner, supervise::DEFAULT_GRACE,
+    control::ExternalGame,
+    is_valid_owner,
+    supervise::DEFAULT_GRACE,
+    window::{WindowMode, WindowOptions},
 };
 
 const USAGE: &str = "\
 usage: cargo game <verb> [flags]
 
   start    [--instance NAME] [--port N] [--env K=V]... [--features F]...
-           [--window-size WxH] [--settle] [--wait SECONDS]
+           [--preset NAME] [--window-mode windowed|borderless|fullscreen]
+           [--window-monitor NAME] [--window-size WxH] [--window-position X,Y]
+           [--window-background true|false] [--debug SWITCH=VALUE]...
+           [--settle] [--wait SECONDS]
   restart  [same as start] [--take-over]
   stop     [--instance NAME] [--take-over] [--grace SECONDS]
   status   [--instance NAME] [--wait SECONDS]
@@ -67,7 +73,8 @@ pub struct LaunchOptions {
     pub port: Option<u16>,
     pub env: BTreeMap<String, String>,
     pub features: Vec<String>,
-    pub window_size: Option<[u32; 2]>,
+    pub window: WindowOptions,
+    pub preset: Option<String>,
     pub settle: bool,
     pub wait: f64,
     pub take_over: bool,
@@ -82,7 +89,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Invocation, Strin
     let mut port = None;
     let mut env = BTreeMap::new();
     let mut features = Vec::new();
-    let mut window_size = None;
+    let mut window = WindowOptions::default();
+    let mut preset = None;
     let mut settle = false;
     let mut wait = None;
     let mut take_over = false;
@@ -121,7 +129,39 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Invocation, Strin
                     .filter(|f| !f.is_empty())
                     .map(str::to_owned),
             ),
-            "--window-size" => window_size = Some(size(&flag, &value()?)?),
+            "--window-size" => window.window_size = Some(size(&flag, &value()?)?),
+            "--window-mode" => {
+                let text = value()?;
+                window.window_mode = Some(WindowMode::parse(&text).ok_or_else(|| {
+                    format!("{flag} takes windowed, borderless or fullscreen, not `{text}`")
+                })?);
+            }
+            "--window-monitor" => window.window_monitor = Some(value()?),
+            "--window-position" => window.window_position = Some(position(&flag, &value()?)?),
+            "--window-background" => {
+                window.window_background = Some(match value()?.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    other => return Err(format!("{flag} takes true or false, not `{other}`")),
+                });
+            }
+            "--debug" => {
+                let pair = value()?;
+                let (name, text) = pair
+                    .split_once('=')
+                    .ok_or_else(|| format!("--debug takes SWITCH=VALUE, not `{pair}`"))?;
+                // `true`/`false` are bools; anything else is a mode name.
+                let value = match text {
+                    "true" => serde_json::Value::Bool(true),
+                    "false" => serde_json::Value::Bool(false),
+                    other => serde_json::Value::String(other.to_owned()),
+                };
+                window
+                    .debug
+                    .get_or_insert_default()
+                    .insert(name.to_owned(), value);
+            }
+            "--preset" => preset = Some(value()?),
             "--settle" => settle = true,
             "--wait" => wait = Some(seconds_arg(&flag, &value()?)?),
             "--take-over" => take_over = true,
@@ -137,7 +177,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Invocation, Strin
         port,
         env: env.clone(),
         features: features.clone(),
-        window_size,
+        window: window.clone(),
+        preset: preset.clone(),
         settle,
         wait: wait.unwrap_or(DEFAULT_LAUNCH_WAIT),
         take_over,
@@ -173,6 +214,13 @@ fn seconds_arg(flag: &str, text: &str) -> Result<f64, String> {
         return Err(format!("{flag} takes a number of seconds, not `{text}`"));
     }
     Ok(seconds)
+}
+
+fn position(flag: &str, text: &str) -> Result<[i32; 2], String> {
+    let (x, y) = text
+        .split_once(',')
+        .ok_or_else(|| format!("{flag} takes X,Y, not `{text}`"))?;
+    Ok([number(flag, x)?, number(flag, y)?])
 }
 
 fn size(flag: &str, text: &str) -> Result<[u32; 2], String> {
@@ -262,7 +310,8 @@ fn request(options: LaunchOptions) -> LaunchRequest {
         update: LaunchUpdate {
             env: given(!options.env.is_empty()).map(|()| options.env),
             features: given(!options.features.is_empty()).map(|()| options.features),
-            window_size: options.window_size,
+            window: options.window,
+            preset: options.preset,
             settle: given(options.settle).map(|()| true),
         },
         take_over: options.take_over,
@@ -327,6 +376,14 @@ mod tests {
             "--features=trace",
             "--window-size",
             "800x600",
+            "--window-monitor=DP-1",
+            "--window-position",
+            "10,-5",
+            "--window-background=false",
+            "--debug",
+            "editor.ui_hidden=true",
+            "--preset",
+            "perf",
             "--wait",
             "20",
             "--owner",
@@ -342,7 +399,15 @@ mod tests {
         assert_eq!(options.instance, "b");
         assert_eq!(options.env["AIRSHIP_DIAGNOSTICS"], "1");
         assert_eq!(options.features, ["trace"]);
-        assert_eq!(options.window_size, Some([800, 600]));
+        assert_eq!(options.window.window_size, Some([800, 600]));
+        assert_eq!(options.window.window_monitor.as_deref(), Some("DP-1"));
+        assert_eq!(options.window.window_position, Some([10, -5]));
+        assert_eq!(options.window.window_background, Some(false));
+        assert_eq!(
+            options.window.debug.unwrap()["editor.ui_hidden"],
+            serde_json::Value::Bool(true)
+        );
+        assert_eq!(options.preset.as_deref(), Some("perf"));
         assert_eq!(options.wait, 20.0);
     }
 

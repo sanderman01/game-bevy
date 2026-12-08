@@ -322,9 +322,9 @@ impl Supervisor {
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
-        if let Some([width, height]) = run.launch.window_size {
-            command.env("ENAME_WINDOW_SIZE", format!("{width}x{height}"));
-        }
+        let options = self.project.launch_options(&run.launch)?;
+        tracing::info!(?options, "run {}: launch options", self.generation);
+        command.envs(options.env());
         command.envs(&run.launch.env);
 
         let mut child = spawn::grouped(command).context("cannot start the game")?;
