@@ -1,0 +1,23 @@
+ename_storage/src/fs/journal.rs
+  s_23842fd785c9cd::t_312a31b46dd543 254,476-478,490
+ename_storage/src/fs/mod.rs
+  s_23842fd785c9cd::t_8bbbde5cc86503 388
+ename_storage/src/fs/tests.rs
+  s_23842fd785c9cd::t_1da97f9f7eb5fa 420-429,446-447,452-453,471-479,482-484
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "428e7f88bc7d94a5f0b87e1bfb1dba213cfd283c",
+  "prompts": {},
+  "sessions": {
+    "s_23842fd785c9cd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8993b2ab-9c5c-469d-84f7-9b4a78ee9fe4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
