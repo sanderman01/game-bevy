@@ -1,0 +1,19 @@
+Cargo.lock
+  s_23842fd785c9cd::t_b28b097a74b612 3300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a45550c603e37a5f0348e128b1236dbd3c9fb291",
+  "prompts": {},
+  "sessions": {
+    "s_23842fd785c9cd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8993b2ab-9c5c-469d-84f7-9b4a78ee9fe4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
