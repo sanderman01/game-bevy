@@ -54,7 +54,10 @@ after its size was checked is caught too. Each caller names its own cap.
 
 `read_with` is for a caller that needs part of a file, such as an archive's index at its end: it
 opens the file once and hands `f` a reader over it, so every byte `f` reads is from one version,
-even when a commit is called while `f` runs. `f` should be quick: a commit may wait for it.
+even when a commit is called while `f` runs. `f` should be quick: a commit may wait for it. It
+must never wait on the store (a read, or a commit's future): that waits behind the queued commit,
+which waits for `f`, a deadlock. The in-memory backend runs `f` inline, before it returns the
+future.
 
 A transaction holds its changes until `commit`, which applies all of them or none, across files.
 Later calls win for the same key. A delete of a file that is not there is fine. Dropping an
@@ -129,8 +132,9 @@ then releases the store.
 Fault points (below) are in brackets.
 
 1. **Check** each target. It must be absent, or a regular file named exactly as its key: a file
-   whose name differs from the key only by case fails the commit with `NameClash`, on every OS,
-   so the same files work on a case-insensitive filesystem. It must pass the file and directory
+   or directory on its path whose name differs only by case (`Saves/` for `saves/a.zip`) fails
+   the commit with `NameClash`, on every OS, so the same files work on a case-insensitive
+   filesystem. It must pass the file and directory
    rule, and be writable as far as the OS can tell beforehand: on Unix its directory is writable;
    on Windows the file has no read-only attribute and opens with `DELETE` access, so nothing
    outside holds it without `FILE_SHARE_DELETE`. A failed check fails the commit, naming the
@@ -180,7 +184,9 @@ untouched and `Unavailable`. The store is `Synced` once recovery has run.
 In the process, readers are kept out of step 5 by the store's reader lock, and a file is replaced
 whole, so a read sees one version. `read_with` holds the reader lock while `f` runs, so a commit
 waits rather than replacing the file under it. On Windows, std opens files with
-`FILE_SHARE_DELETE`, so a reader's handle does not block a rename either.
+`FILE_SHARE_DELETE`, so on NTFS (Windows 10 1607 and later, which rename with POSIX semantics) a
+reader's open handle does not block a rename. On FAT, exFAT and some network shares it can, and
+the commit then goes pending until the handle closes.
 
 The lock keeps a second store off `storage/`, not other programs off the files. A file edited by
 hand while the game runs is overwritten by the game's next write of that file.
