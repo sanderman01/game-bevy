@@ -26,6 +26,7 @@
 mod driver;
 pub mod ground;
 pub mod pose;
+mod retarget;
 pub mod viewpoint;
 mod virtual_camera;
 
@@ -33,6 +34,7 @@ pub use driver::{
     Blend, CameraDriver, DEFAULT_BLEND, DEFAULT_BLEND_DAMPING, DEFAULT_CHANNEL_MASK,
     DEFAULT_PRIORITY, Tracking,
 };
+pub use retarget::CameraRetargetPlugin;
 pub use virtual_camera::VirtualCamera;
 
 use bevy::prelude::*;

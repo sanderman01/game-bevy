@@ -234,6 +234,7 @@ impl PluginGroup for EnginePlugins {
             .add(display::DisplayPlugin)
             .add(debug_overlay::DebugOverlayPlugin)
             .add(camera::VirtualCameraPlugin)
+            .add(camera::CameraRetargetPlugin)
             .add(camera::ground::CameraGroundPlugin)
             .add(stage::StagePlugin)
             .add(physics::PhysicsIntegrationPlugin)
