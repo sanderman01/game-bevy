@@ -417,8 +417,16 @@ fn a_case_variant_on_disk_is_a_name_clash() {
             other => panic!("{target}: {other:?}"),
         }
     }
-    assert!(!root.path().join("settings").exists());
-    assert!(!root.path().join("saves").join("old").exists());
+    // By the names on disk, which a case-insensitive filesystem would match either way.
+    let names = tree(root.path());
+    assert!(names.contains("Settings") && !names.contains("settings"));
+    assert!(names.contains("saves/Old") && !names.contains("saves/old"));
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.starts_with("Settings/") && !name.starts_with("saves/Old/")),
+        "nothing written: {names:?}"
+    );
 }
 
 #[cfg(unix)]
@@ -435,13 +443,14 @@ fn deleting_nothing_in_a_read_only_directory_is_fine() {
     block_on(txn.commit()).unwrap();
 }
 
-/// A reader that queued behind a commit whose moves failed half way finds it pending and finished,
-/// never half applied.
+/// A sanity check, not a reproduction of the race: a reader started while a commit waits to move
+/// its files, which then fails half way, sees the whole new state once recovery finishes it.
 #[test]
 fn a_reader_queued_behind_a_failed_apply_never_sees_it_half_done() {
     let root = tempfile::tempdir().unwrap();
     let faults = FaultSwitch::default();
-    let storage = UserStorage::new(FsStorage::open_with_faults(root.path(), faults.clone()));
+    let backend = FsStorage::open_with_faults(root.path(), faults.clone());
+    let storage = UserStorage::new(backend.clone());
     block_on(storage.ready()).unwrap();
     let mut txn = storage.begin();
     txn.write(&key("pair/1"), vec![0])
@@ -452,7 +461,6 @@ fn a_reader_queued_behind_a_failed_apply_never_sees_it_half_done() {
     faults.arm_io_error(FaultPoint::Replaced, 0);
     let writer = storage.clone();
     let lister = storage.clone();
-    let pause = std::time::Duration::from_millis(100);
     // Holding the reader lock, so the commit stages and then waits for it, and the listing waits
     // behind the commit.
     let queued = block_on(storage.read_with(&key("pair/1"), move |_| {
@@ -460,10 +468,20 @@ fn a_reader_queued_behind_a_failed_apply_never_sees_it_half_done() {
         txn.write(&key("pair/1"), vec![1; 2])
             .write(&key("pair/2"), vec![1; 2]);
         drop(txn.commit());
-        std::thread::sleep(pause);
+        // Until the commit has staged and waits for the write lock, which turns new readers away.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while backend.handle.shared.store.try_read().is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the commit never queued"
+            );
+            std::thread::yield_now();
+        }
         let queued =
             std::thread::spawn(move || block_on(lister.list(&KeyDir::new("pair").unwrap())));
-        std::thread::sleep(pause);
+        // Only makes it likely the listing queues before the commit runs; either way it may see
+        // only a whole state.
+        std::thread::sleep(std::time::Duration::from_millis(20));
         queued
     }))
     .unwrap()

@@ -251,7 +251,7 @@ pub(super) fn recover(layout: &Layout, faults: &FaultSwitch) -> Result<(), Stora
                 journal.entries.len()
             );
             sync_dir(&layout.store())?;
-            apply(layout, &journal, true, faults)?;
+            apply(layout, &journal, faults)?;
             finish(layout, &journal, faults)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -473,13 +473,12 @@ fn discard(path: &Path) {
 /// deleted ones. The caller holds the write lock for this part alone, and [`finish`] makes it
 /// durable afterwards.
 ///
-/// Safe to repeat from the top after a stop anywhere (`redo`): a staged file that is not there
-/// any more has been moved in already, a file already removed is not there to remove, and a
-/// directory already made is kept. In a first run every staged file must be there.
+/// Safe to repeat from the top after a stop anywhere: a staged file that is not there any more
+/// has been moved in already, a file already removed is not there to remove, and a directory
+/// already made is kept.
 pub(super) fn apply(
     layout: &Layout,
     journal: &Journal,
-    redo: bool,
     faults: &FaultSwitch,
 ) -> Result<(), StorageError> {
     for entry in &journal.entries {
@@ -488,13 +487,7 @@ pub(super) fn apply(
             Entry::Write { index, .. } => {
                 let staged = layout.staged(journal.txn, *index);
                 if !fs::symlink_metadata(&staged).is_ok_and(|meta| meta.is_file()) {
-                    if redo {
-                        continue;
-                    }
-                    return Err(StorageError::Corrupt(format!(
-                        "{} went missing before it was moved in",
-                        staged.display()
-                    )));
+                    continue;
                 }
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent).map_err(err("create", parent))?;

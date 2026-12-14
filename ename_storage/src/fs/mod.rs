@@ -385,9 +385,7 @@ impl Shared {
         }
         {
             let mut store = self.store.write_blocking();
-            if let Err(error) =
-                journal::apply(&self.layout, &committed.journal, false, &self.faults)
-            {
+            if let Err(error) = journal::apply(&self.layout, &committed.journal, &self.faults) {
                 // Under the same guard, so no reader gets in to see the commit half applied.
                 return self.mark_pending(&mut store, error);
             }
