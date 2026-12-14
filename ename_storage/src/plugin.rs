@@ -25,9 +25,10 @@ enum Backend {
 
 impl StoragePlugin {
     /// The filesystem backend rooted at `persistent_data_path` itself, or memory when it is
-    /// `None`. The store opens when the plugin builds. Its files (`lock`, `journal`,
-    /// `journal.tmp`, `records/`, `staging/`, `trash/`) sit beside whatever else the app keeps
-    /// there, so nothing else may use those names.
+    /// `None`. The store opens when the plugin builds. Each key is the file at that path under
+    /// the root (`saves/save_001.zip`), and the store keeps its own files (lock, journal, staging)
+    /// in `storage/`, so nothing else may use that name. Files the app keeps there outside the
+    /// store (`load_order.toml`) are never touched.
     pub fn local(persistent_data_path: Option<&Path>) -> Self {
         Self {
             backend: Backend::Local(persistent_data_path.map(Path::to_path_buf)),
@@ -112,7 +113,7 @@ fn report_when_ready(storage: Res<UserStorage>) {
 /// blocking it. Works the same on native and wasm.
 ///
 /// ```ignore
-/// let task = StorageTask::spawn(storage.list(&saves, Some(&meta)));
+/// let task = StorageTask::spawn(storage.list(&saves));
 /// // later, in a system:
 /// if let Some(result) = task.poll() { /* ... */ }
 /// ```

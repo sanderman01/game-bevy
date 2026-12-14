@@ -1,4 +1,4 @@
-//! The file operations the journal is built from, with each OS's durability rules in one place.
+//! The file operations the journal is built from, with each OS's rules in one place.
 
 use crate::StorageError;
 use std::{
@@ -12,24 +12,20 @@ pub(super) fn err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> StorageE
     move |source| StorageError::io(context, source)
 }
 
+/// Whether an error from opening or removing a path means there is nothing there: it, or a
+/// directory above it, does not exist, or a file is where a directory above it should be.
+pub(super) fn is_absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
 /// Writes a new file and flushes it to the device before returning.
 pub(super) fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), StorageError> {
     let mut file = File::create_new(path).map_err(err("create", path))?;
     file.write_all(bytes).map_err(err("write", path))?;
     file.sync_all().map_err(err("flush", path))
-}
-
-/// A new name for an existing file: a hard link, so nothing is copied, or a copy flushed to the
-/// device where the filesystem has no hard links (FAT, some network shares). Blob files are never
-/// changed in place, so sharing one between an old and a new record is safe.
-pub(super) fn link_or_copy(from: &Path, to: &Path) -> Result<(), StorageError> {
-    if fs::hard_link(from, to).is_ok() {
-        return Ok(());
-    }
-    fs::copy(from, to).map_err(err("copy", from))?;
-    File::open(to)
-        .and_then(|file| file.sync_all())
-        .map_err(err("flush", to))
 }
 
 /// Makes the entries of `dir` (creations, renames, removals) durable.
@@ -58,8 +54,15 @@ pub(super) fn sync_dir(_dir: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// Moves `from` to `to`, replacing a file there. On Windows too, where `std::fs::rename` replaces
+/// an existing file atomically on NTFS.
 pub(super) fn rename(from: &Path, to: &Path) -> Result<(), StorageError> {
-    retrying(|| fs::rename(from, to)).map_err(err("move", from))
+    retrying(|| fs::rename(from, to)).map_err(|source| {
+        StorageError::io(
+            format!("could not move {} to {}", from.display(), to.display()),
+            source,
+        )
+    })
 }
 
 /// Removes a directory tree; one that is already gone is fine.
@@ -70,16 +73,70 @@ pub(super) fn remove_dir_all(dir: &Path) -> Result<(), StorageError> {
     }
 }
 
-/// Removes a file; one that is already gone is fine.
-pub(super) fn remove_file(path: &Path) -> Result<(), StorageError> {
+/// Removes a file; whether it was there.
+pub(super) fn remove_file(path: &Path) -> Result<bool, StorageError> {
     match retrying(|| fs::remove_file(path)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result.map_err(err("remove", path)),
+        Ok(()) => Ok(true),
+        Err(error) if is_absent(&error) => Ok(false),
+        Err(error) => Err(err("remove", path)(error)),
     }
 }
 
 pub(super) fn is_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+/// Whether a commit can replace or remove the file at `file` (when there is one), or create one in
+/// `dir`, the nearest directory above it that exists, as far as the OS can tell beforehand.
+///
+/// Unix: `dir` is writable, which is all a rename or an unlink needs.
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "access(2) has no safe std wrapper")]
+pub(super) fn check_writable(dir: &Path, _file: Option<&Path>) -> Result<(), StorageError> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let refused = |source| StorageError::io(format!("cannot write in {}", dir.display()), source);
+    let path = CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_| refused(io::Error::from(io::ErrorKind::InvalidInput)))?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    if unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0 {
+        Ok(())
+    } else {
+        Err(refused(io::Error::last_os_error()))
+    }
+}
+
+/// Windows: the file has no read-only attribute, and it opens with `DELETE` access while sharing
+/// everything, which fails when another program holds it open without `FILE_SHARE_DELETE`, as a
+/// rename over it would.
+#[cfg(windows)]
+pub(super) fn check_writable(_dir: &Path, file: Option<&Path>) -> Result<(), StorageError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x1 | 0x2 | 0x4;
+    let Some(file) = file else {
+        return Ok(());
+    };
+    let refused = |source| StorageError::io(format!("cannot replace {}", file.display()), source);
+    let meta = fs::metadata(file).map_err(refused)?;
+    if meta.permissions().readonly() {
+        return Err(refused(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        )));
+    }
+    retrying(|| {
+        fs::OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(FILE_SHARE_READ_WRITE_DELETE)
+            .open(file)
+    })
+    .map(drop)
+    .map_err(refused)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn check_writable(_dir: &Path, _file: Option<&Path>) -> Result<(), StorageError> {
+    Ok(())
 }
 
 /// Retries an operation another process can block for a moment. On Windows a virus scanner,

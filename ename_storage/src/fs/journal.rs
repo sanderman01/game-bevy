@@ -1,28 +1,27 @@
-//! The write-ahead journal: staging a commit, the commit point, applying it, and recovering one
-//! that a crash interrupted. See `docs/user-storage.md` for the sequence and why each step is safe
-//! to repeat.
+//! The write-ahead journal: checking and staging a commit, the commit point, applying it, and
+//! recovering one that a crash interrupted. See `docs/user-storage.md` for the sequence and why
+//! each step is safe to repeat.
 
 use super::io::{
-    err, is_dir, link_or_copy, remove_dir_all, remove_file, rename, sync_dir, write_synced,
+    check_writable, err, is_absent, is_dir, remove_dir_all, remove_file, rename, sync_dir,
+    write_synced,
 };
-use crate::{BlobName, Changes, FaultPoint, FaultSwitch, Key, StorageError};
+use crate::{Changes, FaultPoint, FaultSwitch, Key, KeyDir, RESERVED_SEGMENT, StorageError};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     fs::{self, File},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
 
-const RECORDS: &str = "records";
 const STAGING: &str = "staging";
-const TRASH: &str = "trash";
 const JOURNAL: &str = "journal";
 const JOURNAL_TMP: &str = "journal.tmp";
 const LOCK: &str = "lock";
-const HEADER: &str = "ename_storage journal 1";
+const HEADER: &str = "ename_storage journal 2";
 const END: &str = "end";
 
-/// The directories and files of one store.
+/// Where a store keeps the files of its keys and its own.
 #[derive(Clone, Debug)]
 pub(super) struct Layout {
     root: PathBuf,
@@ -37,19 +36,28 @@ impl Layout {
         &self.root
     }
 
-    pub(super) fn records(&self) -> PathBuf {
-        self.root.join(RECORDS)
+    /// A key's file: its segments as path components under the root.
+    pub(super) fn file(&self, key: &Key) -> PathBuf {
+        self.path(key.as_str())
     }
 
-    /// A record's directory: the key's segments joined with `.`, which no segment contains, so
-    /// every record is a sibling and no record nests inside another.
-    pub(super) fn record(&self, key: &Key) -> PathBuf {
-        self.records()
-            .join(key.segments().collect::<Vec<_>>().join("."))
+    pub(super) fn dir(&self, dir: &KeyDir) -> PathBuf {
+        self.path(dir.as_str())
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        let mut path = self.root.clone();
+        path.extend(relative.split('/').filter(|segment| !segment.is_empty()));
+        path
+    }
+
+    /// `storage/`, the store's own directory.
+    pub(super) fn store(&self) -> PathBuf {
+        self.root.join(RESERVED_SEGMENT)
     }
 
     fn staging(&self) -> PathBuf {
-        self.root.join(STAGING)
+        self.store().join(STAGING)
     }
 
     fn staged_txn(&self, txn: u64) -> PathBuf {
@@ -60,66 +68,36 @@ impl Layout {
         self.staged_txn(txn).join(index.to_string())
     }
 
-    fn trash(&self) -> PathBuf {
-        self.root.join(TRASH)
-    }
-
-    fn trashed(&self, txn: u64, index: usize) -> PathBuf {
-        self.trash().join(format!("{txn}-{index}"))
-    }
-
     fn journal(&self) -> PathBuf {
-        self.root.join(JOURNAL)
+        self.store().join(JOURNAL)
     }
 
     fn journal_tmp(&self) -> PathBuf {
-        self.root.join(JOURNAL_TMP)
+        self.store().join(JOURNAL_TMP)
     }
-}
 
-/// The key a record directory's name stands for; `None` for a name no key maps to.
-pub(super) fn key_of_dir(name: &str) -> Option<Key> {
-    Key::new(name.replace('.', "/")).ok()
-}
-
-/// The blob names in a record directory. Anything else in it (`.DS_Store`, `desktop.ini`) is not
-/// a blob and is ignored.
-pub(super) fn blobs_in(dir: &Path) -> Result<Vec<BlobName>, StorageError> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(err("list", dir)(error)),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(err("list", dir))?;
-        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
-        if let Some(name) = entry.file_name().to_str()
-            && is_file
-            && let Ok(name) = BlobName::new(name)
-        {
-            names.push(name);
-        }
+    fn lock(&self) -> PathBuf {
+        self.store().join(LOCK)
     }
-    Ok(names)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    /// Swap in `staging/<txn>/<index>`.
-    Replace,
-    /// Move the record aside.
-    Remove,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
-    index: usize,
-    action: Action,
-    key: Key,
+enum Entry {
+    /// Move `staging/<txn>/<index>` over the key's file.
+    Write { index: usize, key: Key },
+    /// Remove the key's file.
+    Delete { key: Key },
 }
 
-/// A committed transaction: which records to replace from staging and which to remove.
+impl Entry {
+    fn key(&self) -> &Key {
+        match self {
+            Self::Write { key, .. } | Self::Delete { key } => key,
+        }
+    }
+}
+
+/// A committed transaction: which files to move in from staging and which to remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Journal {
     txn: u64,
@@ -131,17 +109,18 @@ impl Journal {
     fn to_text(&self) -> String {
         let mut text = format!("{HEADER}\ntxn {}\n", self.txn);
         for entry in &self.entries {
-            let action = match entry.action {
-                Action::Replace => "replace",
-                Action::Remove => "remove",
-            };
-            text.push_str(&format!("{action} {} {}\n", entry.index, entry.key));
+            match entry {
+                Entry::Write { index, key } => text.push_str(&format!("write {index} {key}\n")),
+                Entry::Delete { key } => text.push_str(&format!("delete {key}\n")),
+            }
         }
         text.push_str(END);
         text.push('\n');
         text
     }
 
+    /// Every target is parsed as a [`Key`], so none climbs out of the root (`..`), is absolute,
+    /// or lies under `storage/`.
     fn parse(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         if lines.next()? != HEADER {
@@ -154,17 +133,20 @@ impl Journal {
                 return lines.next().is_none().then_some(Self { txn, entries });
             }
             let mut words = line.split(' ');
-            let action = match words.next()? {
-                "replace" => Action::Replace,
-                "remove" => Action::Remove,
+            let entry = match words.next()? {
+                "write" => Entry::Write {
+                    index: words.next()?.parse().ok()?,
+                    key: Key::new(words.next()?).ok()?,
+                },
+                "delete" => Entry::Delete {
+                    key: Key::new(words.next()?).ok()?,
+                },
                 _ => return None,
             };
-            let index = words.next()?.parse().ok()?;
-            let key = Key::new(words.next()?).ok()?;
             if words.next().is_some() {
                 return None;
             }
-            entries.push(Entry { index, action, key });
+            entries.push(entry);
         }
         None
     }
@@ -217,7 +199,9 @@ pub(super) fn open(layout: &Layout, faults: &FaultSwitch) -> Result<Opened, Stor
     let root = layout.root();
     fs::create_dir_all(root).map_err(err("create", root))?;
     let claim = RootClaim::take(root)?;
-    let lock_path = root.join(LOCK);
+    let store = layout.store();
+    fs::create_dir_all(&store).map_err(err("create", &store))?;
+    let lock_path = layout.lock();
     let lock = File::options()
         .read(true)
         .write(true)
@@ -235,9 +219,9 @@ pub(super) fn open(layout: &Layout, faults: &FaultSwitch) -> Result<Opened, Stor
         }
         Err(fs::TryLockError::Error(error)) => return Err(err("lock", &lock_path)(error)),
     }
-    for dir in [layout.records(), layout.staging(), layout.trash()] {
-        fs::create_dir_all(&dir).map_err(err("create", &dir))?;
-    }
+    let staging = layout.staging();
+    fs::create_dir_all(&staging).map_err(err("create", &staging))?;
+    sync_dir(&store)?;
     sync_dir(root)?;
     recover(layout, faults)?;
     Ok(Opened {
@@ -246,11 +230,11 @@ pub(super) fn open(layout: &Layout, faults: &FaultSwitch) -> Result<Opened, Stor
     })
 }
 
-/// Applies a journal found on disk, then clears out staging and trash. Every step is safe to
-/// repeat, so a crash during recovery is recovered the same way.
+/// Applies a journal found on disk, then empties staging. Every step is safe to repeat, so a
+/// crash during recovery is recovered the same way.
 ///
-/// No record is renamed until the root has been flushed, so the journal is durable before any
-/// of its changes: a commit whose journal flush failed must not be applied until one succeeds.
+/// No file is moved until `storage/` has been flushed, so the journal is durable before any of
+/// its changes: a commit whose journal flush failed must not be applied until one succeeds.
 pub(super) fn recover(layout: &Layout, faults: &FaultSwitch) -> Result<(), StorageError> {
     // Never renamed into place, so never committed.
     remove_file(&layout.journal_tmp())?;
@@ -264,19 +248,17 @@ pub(super) fn recover(layout: &Layout, faults: &FaultSwitch) -> Result<(), Stora
                 ))
             })?;
             tracing::info!(
-                "user storage: finishing a committed transaction ({} records)",
+                "user storage: finishing a committed transaction ({} files)",
                 journal.entries.len()
             );
-            sync_dir(layout.root())?;
-            apply_renames(layout, &journal, faults)?;
+            sync_dir(&layout.store())?;
+            apply(layout, &journal, faults)?;
             finish(layout, &journal, faults)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(err("read", &path)(error)),
     }
-    for dir in [layout.staging(), layout.trash()] {
-        clear(&dir);
-    }
+    clear(&layout.staging());
     Ok(())
 }
 
@@ -291,7 +273,7 @@ fn clear(dir: &Path) {
         let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             remove_dir_all(&path)
         } else {
-            remove_file(&path)
+            remove_file(&path).map(drop)
         };
         if let Err(error) = removed {
             tracing::warn!("user storage: could not clean up: {error}");
@@ -302,14 +284,14 @@ fn clear(dir: &Path) {
 /// A transaction past its commit point.
 pub(super) struct Committed {
     pub(super) journal: Journal,
-    /// Whether the journal is known to be durable. Until it is, no record may be renamed: a power
-    /// cut could keep the renames and lose the journal.
+    /// Whether the journal is known to be durable. Until it is, no file may be moved: a power cut
+    /// could keep the moves and lose the journal.
     pub(super) durable: Result<(), StorageError>,
 }
 
-/// Stages the new version of every changed record under `staging/<txn>`, makes it durable, and
-/// writes the journal: the rename of `journal.tmp` to `journal` is the commit point. `None` when
-/// the changes change nothing on disk.
+/// Checks every target, stages every written file under `storage/staging/<txn>`, makes them
+/// durable, and writes the journal: the rename of `journal.tmp` to `journal` is the commit point.
+/// `None` when the changes change nothing on disk.
 ///
 /// An error is from before the commit point: the staging is removed and nothing is committed. A
 /// fault leaves everything as it is, as a crash would.
@@ -319,29 +301,26 @@ pub(super) fn stage(
     changes: &Changes,
     faults: &FaultSwitch,
 ) -> Result<Option<Committed>, StorageError> {
+    let entries = check(layout, changes)?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
     let dir = layout.staged_txn(txn);
-    let staged = stage_records(layout, txn, changes).and_then(|journal| {
-        if journal.is_some() {
-            faults.check(FaultPoint::Staged)?;
-        }
-        Ok(journal)
-    });
-    let journal = match staged {
-        Ok(Some(journal)) => journal,
-        Ok(None) => {
-            remove_dir_all(&dir)?;
-            return Ok(None);
-        }
+    let staged =
+        stage_files(layout, txn, changes, &entries).and_then(|()| faults.check(FaultPoint::Staged));
+    match staged {
+        Ok(()) => {}
         Err(error @ StorageError::Fault(_)) => return Err(error),
         Err(error) => {
             discard(&dir);
             return Err(error);
         }
-    };
+    }
 
+    let journal = Journal { txn, entries };
     let tmp = layout.journal_tmp();
     let written = remove_file(&tmp)
-        .and_then(|()| write_synced(&tmp, journal.to_text().as_bytes()))
+        .and_then(|_| write_synced(&tmp, journal.to_text().as_bytes()))
         .and_then(|()| faults.check(FaultPoint::JournalWritten))
         .and_then(|()| rename(&tmp, &layout.journal()));
     match written {
@@ -353,109 +332,176 @@ pub(super) fn stage(
             return Err(error);
         }
     }
-    let durable = sync_dir(layout.root()).and_then(|()| faults.check(FaultPoint::Committed));
+    let durable = sync_dir(&layout.store()).and_then(|()| faults.check(FaultPoint::Committed));
     Ok(Some(Committed { journal, durable }))
 }
 
-fn stage_records(
+/// Step 1: every target must be absent or a regular file named exactly as its key, under
+/// directories that are directories, and writable as far as the OS can tell. A delete of a file
+/// that is not there is left out of the journal.
+fn check(layout: &Layout, changes: &Changes) -> Result<Vec<Entry>, StorageError> {
+    let mut names: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    let mut entries = Vec::new();
+    for (index, (key, bytes)) in changes.iter().enumerate() {
+        let exists = check_target(layout, key, &mut names)?;
+        match bytes {
+            Some(_) => entries.push(Entry::Write {
+                index,
+                key: key.clone(),
+            }),
+            None if exists => entries.push(Entry::Delete { key: key.clone() }),
+            None => {}
+        }
+    }
+    Ok(entries)
+}
+
+/// Whether the target exists. `names` caches each directory's entries.
+fn check_target(
+    layout: &Layout,
+    key: &Key,
+    names: &mut HashMap<PathBuf, Vec<String>>,
+) -> Result<bool, StorageError> {
+    let clash = |at: &str| StorageError::FileDirClash {
+        key: key.clone(),
+        at: at.to_owned(),
+    };
+    // The nearest directory above the target that exists.
+    let mut existing = layout.root().to_path_buf();
+    for dir in key.ancestors() {
+        let path = layout.path(dir);
+        match fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() => existing = path,
+            Ok(_) => return Err(clash(dir)),
+            Err(error) if is_absent(&error) => {
+                check_writable(&existing, None)?;
+                return Ok(false);
+            }
+            Err(error) => return Err(err("check", &path)(error)),
+        }
+    }
+
+    let file = layout.file(key);
+    if !names.contains_key(&existing) {
+        names.insert(existing.clone(), names_in(&existing)?);
+    }
+    let in_dir = &names[&existing];
+    let name = key.file_name();
+    if let Some(other) = in_dir
+        .iter()
+        .find(|other| *other != name && other.eq_ignore_ascii_case(name))
+    {
+        let dir = key.dir();
+        let on_disk = if dir.is_root() {
+            other.clone()
+        } else {
+            format!("{dir}/{other}")
+        };
+        return Err(StorageError::NameClash {
+            key: key.clone(),
+            on_disk,
+        });
+    }
+    if !in_dir.iter().any(|other| other == name) {
+        check_writable(&existing, None)?;
+        return Ok(false);
+    }
+    let meta = fs::metadata(&file).map_err(err("check", &file))?;
+    if meta.is_dir() {
+        return Err(clash(key.as_str()));
+    }
+    if !meta.is_file() {
+        return Err(err("replace", &file)(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        )));
+    }
+    check_writable(&existing, Some(&file))?;
+    Ok(true)
+}
+
+/// The names in a directory. Ones that are not UTF-8 never match a key, nor differ from one only
+/// by ASCII case.
+fn names_in(dir: &Path) -> Result<Vec<String>, StorageError> {
+    let entries = fs::read_dir(dir).map_err(err("list", dir))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(err("list", dir))?;
+        if let Ok(name) = entry.file_name().into_string() {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+fn stage_files(
     layout: &Layout,
     txn: u64,
     changes: &Changes,
-) -> Result<Option<Journal>, StorageError> {
+    entries: &[Entry],
+) -> Result<(), StorageError> {
     let dir = layout.staged_txn(txn);
     // A leftover from a run whose cleanup failed.
     remove_dir_all(&dir)?;
     fs::create_dir(&dir).map_err(err("create", &dir))?;
-    let mut entries = Vec::new();
-    for (index, (key, change)) in changes.iter().enumerate() {
-        let current = layout.record(key);
-        let staged = layout.staged(txn, index);
-        fs::create_dir(&staged).map_err(err("create", &staged))?;
-        let mut blobs = 0;
-        for name in blobs_in(&current)? {
-            if change.keeps(&name) {
-                link_or_copy(&current.join(name.as_str()), &staged.join(name.as_str()))?;
-                blobs += 1;
-            }
+    let written: BTreeSet<usize> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Write { index, .. } => Some(*index),
+            Entry::Delete { .. } => None,
+        })
+        .collect();
+    for (index, (_, bytes)) in changes.iter().enumerate() {
+        if let Some(bytes) = bytes
+            && written.contains(&index)
+        {
+            write_synced(&layout.staged(txn, index), bytes)?;
         }
-        for (name, bytes) in change.blobs() {
-            if let Some(bytes) = bytes {
-                write_synced(&staged.join(name.as_str()), bytes)?;
-                blobs += 1;
-            }
-        }
-        let action = if blobs > 0 {
-            sync_dir(&staged)?;
-            Action::Replace
-        } else {
-            fs::remove_dir(&staged).map_err(err("remove", &staged))?;
-            if !is_dir(&current) {
-                continue;
-            }
-            Action::Remove
-        };
-        entries.push(Entry {
-            index,
-            action,
-            key: key.clone(),
-        });
-    }
-    if entries.is_empty() {
-        return Ok(None);
     }
     sync_dir(&dir)?;
-    sync_dir(&layout.staging())?;
-    Ok(Some(Journal { txn, entries }))
+    sync_dir(&layout.staging())
 }
 
 fn discard(path: &Path) {
     let removed = if is_dir(path) {
         remove_dir_all(path)
     } else {
-        remove_file(path)
+        remove_file(path).map(drop)
     };
     if let Err(error) = removed {
         tracing::warn!("user storage: could not discard an uncommitted transaction: {error}");
     }
 }
 
-/// Swaps in the staged records and moves the removed ones aside. Only renames: the caller holds
-/// the write lock for this part alone, and [`finish`] makes it durable afterwards.
+/// Moves the staged files over their targets, creating missing directories, and removes the
+/// deleted ones. The caller holds the write lock for this part alone, and [`finish`] makes it
+/// durable afterwards.
 ///
-/// Safe to repeat from the top after a stop anywhere. A staged directory that still exists has
-/// not been moved in, so the record directory beside it, if any, is the old version and goes to
-/// the trash first; one that is gone was moved in already. A record directory is never renamed
-/// onto an existing one, which Windows refuses, so between the two renames the record is briefly
-/// absent on disk; the write lock hides that in this process, and the journal finishes it after a
-/// crash.
-pub(super) fn apply_renames(
+/// Safe to repeat from the top after a stop anywhere: a staged file that is still there has not
+/// been moved in, a file already removed is not there to remove, and a directory already made is
+/// kept.
+pub(super) fn apply(
     layout: &Layout,
     journal: &Journal,
     faults: &FaultSwitch,
 ) -> Result<(), StorageError> {
-    let txn = journal.txn;
     for entry in &journal.entries {
-        let record = layout.record(&entry.key);
-        let trashed = layout.trashed(txn, entry.index);
-        match entry.action {
-            Action::Replace => {
-                let staged = layout.staged(txn, entry.index);
-                if !is_dir(&staged) {
+        let target = layout.file(entry.key());
+        match entry {
+            Entry::Write { index, .. } => {
+                let staged = layout.staged(journal.txn, *index);
+                if !fs::symlink_metadata(&staged).is_ok_and(|meta| meta.is_file()) {
                     continue;
                 }
-                if is_dir(&record) {
-                    remove_dir_all(&trashed)?;
-                    rename(&record, &trashed)?;
-                    faults.check(FaultPoint::OldMovedAside)?;
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(err("create", parent))?;
                 }
-                rename(&staged, &record)?;
-                faults.check(FaultPoint::NewMovedIn)?;
+                rename(&staged, &target)?;
+                faults.check(FaultPoint::Replaced)?;
             }
-            Action::Remove => {
-                if is_dir(&record) {
-                    remove_dir_all(&trashed)?;
-                    rename(&record, &trashed)?;
-                    faults.check(FaultPoint::OldMovedAside)?;
+            Entry::Delete { .. } => {
+                if remove_file(&target)? {
+                    faults.check(FaultPoint::Removed)?;
                 }
             }
         }
@@ -463,36 +509,39 @@ pub(super) fn apply_renames(
     Ok(())
 }
 
-/// Makes the renames durable, removes the journal, and cleans up. Until the journal is removed, a
+/// Makes the moves durable, removes the journal, and cleans up. Until the journal is removed, a
 /// stop here is recovered by applying the journal again.
+///
+/// Flushes every directory from each target's up to the root: that covers each target's own
+/// directory and every directory [`apply`] made with its parent, also in a recovery, which cannot
+/// tell which ones the interrupted run made.
 pub(super) fn finish(
     layout: &Layout,
     journal: &Journal,
     faults: &FaultSwitch,
 ) -> Result<(), StorageError> {
-    let txn = journal.txn;
-    sync_dir(&layout.records())?;
-    sync_dir(&layout.trash())?;
-    if is_dir(&layout.staged_txn(txn)) {
-        sync_dir(&layout.staged_txn(txn))?;
+    let mut dirs = BTreeSet::from([layout.root().to_path_buf()]);
+    for entry in &journal.entries {
+        dirs.extend(entry.key().ancestors().map(|dir| layout.path(dir)));
+    }
+    for dir in &dirs {
+        // One removed from outside has nothing left to flush.
+        if fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
+            sync_dir(dir)?;
+        }
+    }
+    let staged = layout.staged_txn(journal.txn);
+    if is_dir(&staged) {
+        sync_dir(&staged)?;
     }
     faults.check(FaultPoint::Applied)?;
 
     remove_file(&layout.journal())?;
-    sync_dir(layout.root())?;
+    sync_dir(&layout.store())?;
     faults.check(FaultPoint::JournalRemoved)?;
 
-    let mut leftovers = vec![layout.staged_txn(txn)];
-    leftovers.extend(
-        journal
-            .entries
-            .iter()
-            .map(|entry| layout.trashed(txn, entry.index)),
-    );
-    for path in leftovers {
-        if let Err(error) = remove_dir_all(&path) {
-            tracing::warn!("user storage: could not clean up: {error}");
-        }
+    if let Err(error) = remove_dir_all(&staged) {
+        tracing::warn!("user storage: could not clean up: {error}");
     }
     Ok(())
 }
@@ -505,15 +554,12 @@ mod tests {
         Journal {
             txn: 7,
             entries: vec![
-                Entry {
+                Entry::Write {
                     index: 0,
-                    action: Action::Replace,
-                    key: Key::new("saves/a/1").unwrap(),
+                    key: Key::new("saves/save_001.zip").unwrap(),
                 },
-                Entry {
-                    index: 2,
-                    action: Action::Remove,
-                    key: Key::new("difficulty/hard").unwrap(),
+                Entry::Delete {
+                    key: Key::new("difficulty/hard.ron").unwrap(),
                 },
             ],
         }
@@ -540,14 +586,44 @@ mod tests {
     }
 
     #[test]
-    fn record_directories_are_flat_and_map_back() {
+    fn a_target_outside_the_keys_does_not_parse() {
+        for target in [
+            "../x",
+            "saves/../../x",
+            "/etc/passwd",
+            "C:/x",
+            "saves\\..\\x",
+            "storage/lock",
+            "storage/staging/0/0",
+        ] {
+            for line in [format!("write 0 {target}"), format!("delete {target}")] {
+                let text = format!("{HEADER}\ntxn 1\n{line}\n{END}\n");
+                assert_eq!(Journal::parse(&text), None, "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_old_journal_format_does_not_parse() {
+        let text = "ename_storage journal 1\ntxn 0\nreplace 0 a\nend\n";
+        assert_eq!(Journal::parse(text), None);
+    }
+
+    #[test]
+    fn keys_are_paths_under_the_root() {
         let layout = Layout::new(PathBuf::from("root"));
-        let key = Key::new("saves/s-1/a_2").unwrap();
-        let dir = layout.record(&key);
-        assert_eq!(dir, Path::new("root").join("records").join("saves.s-1.a_2"));
-        let name = dir.file_name().unwrap().to_str().unwrap();
-        assert_eq!(key_of_dir(name), Some(key));
-        assert_eq!(key_of_dir(".DS_Store"), None);
-        assert_eq!(key_of_dir("Saves.a"), None);
+        let key = Key::new("saves/old/save_001.zip").unwrap();
+        assert_eq!(
+            layout.file(&key),
+            Path::new("root")
+                .join("saves")
+                .join("old")
+                .join("save_001.zip")
+        );
+        assert_eq!(layout.dir(&KeyDir::root()), Path::new("root"));
+        assert_eq!(
+            layout.lock(),
+            Path::new("root").join("storage").join("lock")
+        );
     }
 }

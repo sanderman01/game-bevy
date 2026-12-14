@@ -1,10 +1,10 @@
 //! The handle consumers hold, and the transaction they write through.
 
 use crate::{
-    BlobName, BoxedFuture, Changes, Key, KeyPrefix, Listing, Record, StorageBackend, StorageError,
+    BoxedFuture, Changes, FileEntry, Key, KeyDir, ReadSeek, StorageBackend, StorageError,
     SyncStatus,
 };
-use std::{fmt, sync::Arc};
+use std::{any::Any, fmt, future, sync::Arc};
 
 /// The app's user storage: a cheap, cloneable handle to whichever backend the app installed.
 /// With the `bevy` feature it is the resource [`crate::StoragePlugin`] inserts.
@@ -44,37 +44,41 @@ impl UserStorage {
         self.0.idle()
     }
 
-    /// Every record under `prefix`, ordered by key, each with `blob` when given and present, so a
-    /// save list is one call: `list(&saves, Some(&meta))`.
-    pub fn list(
-        &self,
-        prefix: &KeyPrefix,
-        blob: Option<&BlobName>,
-    ) -> BoxedFuture<Result<Vec<Listing>, StorageError>> {
-        self.0.list(prefix.clone(), blob.cloned())
+    /// The files directly in `dir`, ordered by key, each with its size. Also the existence check:
+    /// a file is there when it is listed.
+    pub fn list(&self, dir: &KeyDir) -> BoxedFuture<Result<Vec<FileEntry>, StorageError>> {
+        self.0.list(dir.clone())
     }
 
-    /// One blob; `None` when the record or the blob does not exist.
+    /// The whole file; `None` when it does not exist, [`StorageError::TooLarge`] when it holds
+    /// more than `max_bytes`.
     pub fn read(
         &self,
         key: &Key,
-        blob: &BlobName,
+        max_bytes: u64,
     ) -> BoxedFuture<Result<Option<Vec<u8>>, StorageError>> {
-        let read = self.0.read(key.clone(), vec![blob.clone()]);
-        let blob = blob.clone();
-        Box::pin(async move {
-            Ok::<_, StorageError>(read.await?.and_then(|mut record| record.take(&blob)))
-        })
+        self.0.read(key.clone(), max_bytes)
     }
 
-    /// Several blobs of one record, all from the same commit. `None` when the record does not
-    /// exist.
-    pub fn read_record(
+    /// Runs `reader` on the open file, for a caller that needs only part of it (an archive's
+    /// index), and returns its result; `None` when the file does not exist. Everything `reader`
+    /// reads is from one version of the file. Keep it short: a commit may wait for it.
+    pub fn read_with<T: Send + 'static>(
         &self,
         key: &Key,
-        blobs: &[BlobName],
-    ) -> BoxedFuture<Result<Option<Record>, StorageError>> {
-        self.0.read(key.clone(), blobs.to_vec())
+        reader: impl FnOnce(&mut dyn ReadSeek) -> T + Send + 'static,
+    ) -> BoxedFuture<Result<Option<T>, StorageError>> {
+        let read = self.0.read_with(
+            key.clone(),
+            Box::new(move |file| Box::new(reader(file)) as Box<dyn Any + Send>),
+        );
+        Box::pin(async move {
+            Ok(read.await?.map(|value| {
+                *value
+                    .downcast::<T>()
+                    .expect("a backend returns what the reader returned")
+            }))
+        })
     }
 
     /// Starts a transaction. Nothing reaches the backend until [`Transaction::commit`]; dropping
@@ -95,10 +99,8 @@ impl fmt::Debug for UserStorage {
     }
 }
 
-/// Blob writes and deletes across one or more records, committed all or nothing.
-///
-/// Later calls win over earlier ones for the same blob. [`Transaction::delete`] drops the whole
-/// record, so a write after it starts the record afresh. A record left with no blobs is removed.
+/// File writes and deletes, committed all or nothing. Later calls win over earlier ones for the
+/// same key.
 #[must_use = "a transaction does nothing until it is committed"]
 pub struct Transaction {
     storage: UserStorage,
@@ -106,17 +108,13 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    pub fn write(&mut self, key: &Key, blob: &BlobName, bytes: impl Into<Vec<u8>>) -> &mut Self {
-        self.changes.write(key, blob, bytes.into());
+    /// Writes the whole file, replacing it if it exists.
+    pub fn write(&mut self, key: &Key, bytes: impl Into<Vec<u8>>) -> &mut Self {
+        self.changes.write(key, bytes.into());
         self
     }
 
-    pub fn delete_blob(&mut self, key: &Key, blob: &BlobName) -> &mut Self {
-        self.changes.delete_blob(key, blob);
-        self
-    }
-
-    /// Removes the record and every blob in it.
+    /// Deletes the file; one that does not exist is fine.
     pub fn delete(&mut self, key: &Key) -> &mut Self {
         self.changes.delete(key);
         self
@@ -135,8 +133,12 @@ impl Transaction {
     ///
     /// `Ok` once every change is committed. On an error none is, except for a
     /// [`StorageError::Fault`] past the commit point, which stands for a crash: the store then
-    /// recovers to the new state when it is opened again.
+    /// recovers to the new state when it is opened again. A transaction that names both a file
+    /// and a path under it (`a` and `a/b`) fails with [`StorageError::FileDirClash`] at once.
     pub fn commit(self) -> BoxedFuture<Result<(), StorageError>> {
+        if let Some(clash) = self.changes.clash() {
+            return Box::pin(future::ready(Err(clash)));
+        }
         self.storage.0.commit(self.changes)
     }
 }

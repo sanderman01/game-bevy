@@ -1,5 +1,5 @@
-//! The filesystem backend: one directory per record, made atomic across records by a write-ahead
-//! journal. Desktop only.
+//! The filesystem backend: each key a file at its path under the root, made atomic across files
+//! by a write-ahead journal in `storage/`. Desktop only.
 
 mod io;
 mod journal;
@@ -7,14 +7,16 @@ mod journal;
 mod tests;
 
 use crate::{
-    BlobName, BoxedFuture, Changes, FaultPoint, FaultSwitch, Key, KeyPrefix, Listing, Record,
-    StorageBackend, StorageError, SyncStatus,
+    BoxedFuture, Changes, FaultPoint, FaultSwitch, FileEntry, Key, KeyDir, ReadFn, StorageBackend,
+    StorageError, SyncStatus,
 };
 use async_lock::{RwLock, RwLockReadGuard, RwLockWriteGuardArc};
 use journal::{Layout, Opened};
 use std::{
+    any::Any,
     collections::HashSet,
-    fs,
+    fs::{self, File},
+    io::{BufReader, Read},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -24,13 +26,18 @@ use std::{
     thread::JoinHandle,
 };
 
-/// Records in directories under one root, which this backend owns alone: the lock keeps a second
-/// process, or a second handle in this one, off it.
+/// Files at their keys' paths under one root, with the store's own files in `storage/`. The lock
+/// keeps a second process, or a second handle in this one, off `storage/`; nothing keeps other
+/// programs off the files. The store only touches the files a commit names, and never removes a
+/// directory.
 ///
 /// One worker thread per store opens it, recovers an interrupted commit, and then runs commits one
 /// at a time in the order `commit` was called. A commit is queued when `commit` is called and runs
 /// whatever happens to its future. Reads and listings run on `blocking`'s thread pool. No future
 /// blocks the thread that polls it.
+///
+/// Replacing a file is a rename, so a replaced file loses its Unix mode, owner and extended
+/// attributes.
 ///
 /// Dropping the last handle waits for the queued commits, then releases the store.
 ///
@@ -50,14 +57,14 @@ struct Handle {
 /// What the worker and the readers share.
 struct Shared {
     layout: Layout,
-    /// Readers share it; the renames of a commit take it alone, so a reader in this process never
-    /// sees a commit half applied.
+    /// Readers share it; the moves of a commit take it alone, so a reader in this process never
+    /// sees a commit half applied, nor a file replaced while it reads it.
     store: Arc<RwLock<Store>>,
     status: Mutex<SyncStatus>,
     next_txn: AtomicU64,
     faults: FaultSwitch,
-    /// Names in `records/` already warned about, so a listing warns once per run.
-    warned: Mutex<HashSet<String>>,
+    /// Paths a listing already warned about, so it warns once per file and run.
+    warned: Mutex<HashSet<PathBuf>>,
 }
 
 enum Store {
@@ -265,73 +272,96 @@ impl Shared {
         }
     }
 
-    /// Whether a record directory holds at least one blob; one that holds none is not a record.
-    fn has_blobs(dir: &Path) -> Result<bool, StorageError> {
-        Ok(!journal::blobs_in(dir)?.is_empty())
-    }
-
-    fn warn_once(&self, name: &str, path: &Path) {
+    fn warn_once(&self, path: &Path) {
         let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
-        if warned.insert(name.to_owned()) {
+        if warned.insert(path.to_path_buf()) {
             tracing::warn!(
-                "user storage: ignoring {}, which is not a record",
+                "user storage: ignoring {}, whose name is not a valid key",
                 path.display()
             );
         }
     }
 
-    fn list(
-        &self,
-        prefix: &KeyPrefix,
-        blob: Option<&BlobName>,
-    ) -> Result<Vec<Listing>, StorageError> {
+    fn list(&self, dir: &KeyDir) -> Result<Vec<FileEntry>, StorageError> {
         let _store = self.open_for_reading()?;
-        let records = self.layout.records();
-        let entries = fs::read_dir(&records).map_err(io::err("list", &records))?;
+        let path = self.layout.dir(dir);
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) if io::is_absent(&error) => return Ok(Vec::new()),
+            Err(error) => return Err(io::err("list", &path)(error)),
+        };
         let mut listing = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(io::err("list", &records))?;
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
+            let entry = entry.map_err(io::err("list", &path))?;
             let name = entry.file_name();
-            let Some(key) = name.to_str().and_then(journal::key_of_dir) else {
-                self.warn_once(&name.to_string_lossy(), &entry.path());
-                continue;
-            };
-            if !prefix.matches(&key) {
+            if name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
-            let path = entry.path();
-            let blob = match blob {
-                Some(name) => read_blob(&path.join(name.as_str()))?,
-                None => None,
+            let kind = entry.file_type().map_err(io::err("list", &entry.path()))?;
+            let meta = if kind.is_symlink() {
+                fs::metadata(entry.path())
+            } else {
+                entry.metadata()
             };
-            if blob.is_none() && !Self::has_blobs(&path)? {
+            // Gone since the directory was read, or a link to nothing.
+            let Ok(meta) = meta else {
+                continue;
+            };
+            if !meta.is_file() {
                 continue;
             }
-            listing.push(Listing { key, blob });
+            let Some(key) = name.to_str().and_then(|name| dir.file(name).ok()) else {
+                self.warn_once(&entry.path());
+                continue;
+            };
+            listing.push(FileEntry {
+                key,
+                size: meta.len(),
+            });
         }
         listing.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(listing)
     }
 
-    fn read(&self, key: &Key, blobs: &[BlobName]) -> Result<Option<Record>, StorageError> {
+    fn read(&self, key: &Key, max_bytes: u64) -> Result<Option<Vec<u8>>, StorageError> {
         let _store = self.open_for_reading()?;
-        let dir = self.layout.record(key);
-        if !io::is_dir(&dir) {
+        let path = self.layout.file(key);
+        let Some(file) = open_file(&path)? else {
             return Ok(None);
+        };
+        let size = file.metadata().map_err(io::err("read", &path))?.len();
+        let too_large = |size| StorageError::TooLarge {
+            key: key.clone(),
+            size,
+            max: max_bytes,
+        };
+        if size > max_bytes {
+            return Err(too_large(size));
         }
-        let mut record = Vec::new();
-        for name in blobs {
-            if let Some(bytes) = read_blob(&dir.join(name.as_str()))? {
-                record.push((name.clone(), bytes));
-            }
+        let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+        // One byte past the cap, to catch a file that grew since its size was read.
+        file.take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(io::err("read", &path))?;
+        let read = bytes.len() as u64;
+        if read > max_bytes {
+            return Err(too_large(read.max(size)));
         }
-        if record.is_empty() && !Self::has_blobs(&dir)? {
+        Ok(Some(bytes))
+    }
+
+    /// `reader` runs under the read lock, so no commit in this process moves the file meanwhile.
+    fn read_with(
+        &self,
+        key: &Key,
+        reader: ReadFn,
+    ) -> Result<Option<Box<dyn Any + Send>>, StorageError> {
+        let _store = self.open_for_reading()?;
+        let path = self.layout.file(key);
+        let Some(file) = open_file(&path)? else {
             return Ok(None);
-        }
-        Ok(Some(record.into_iter().collect()))
+        };
+        Ok(Some(reader(&mut BufReader::new(file))))
     }
 
     /// Runs on the worker only, so commits never overlap.
@@ -353,14 +383,13 @@ impl Shared {
         if let Err(error) = committed.durable {
             return self.leave_pending(error);
         }
-        let renamed = {
+        let applied = {
             let _store = self.store.write_blocking();
-            journal::apply_renames(&self.layout, &committed.journal, &self.faults)
+            journal::apply(&self.layout, &committed.journal, &self.faults)
         };
         // The flushes run outside the write lock, so readers do not wait for them; readers may
-        // see the new records before they are durable. The next commit waits, being on this
-        // thread.
-        match renamed.and_then(|()| journal::finish(&self.layout, &committed.journal, &self.faults))
+        // see the new files before they are durable. The next commit waits, being on this thread.
+        match applied.and_then(|()| journal::finish(&self.layout, &committed.journal, &self.faults))
         {
             Ok(()) => Ok(()),
             Err(error) => self.leave_pending(error),
@@ -368,7 +397,7 @@ impl Shared {
     }
 
     /// Past the commit point. A fault stands for a crash. Any other error leaves the journal to be
-    /// applied again, from a flush of the root, before the next read; the commit is committed, so
+    /// applied again, from a flush of `storage/`, before the next read; the commit is committed, so
     /// it reports `Ok`.
     fn leave_pending(&self, error: StorageError) -> Result<(), StorageError> {
         if matches!(error, StorageError::Fault(_)) {
@@ -388,10 +417,17 @@ impl Shared {
     }
 }
 
-fn read_blob(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+/// The file at `path`, open for reading; `None` when there is none, or a directory is there.
+fn open_file(path: &Path) -> Result<Option<File>, StorageError> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(error) if io::is_absent(&error) => return Ok(None),
+        Err(error) => return Err(io::err("read", path)(error)),
+    }
+    match File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if io::is_absent(&error) => Ok(None),
         Err(error) => Err(io::err("read", path)(error)),
     }
 }
@@ -417,24 +453,23 @@ impl StorageBackend for FsStorage {
         }))
     }
 
-    fn list(
-        &self,
-        prefix: KeyPrefix,
-        blob: Option<BlobName>,
-    ) -> BoxedFuture<Result<Vec<Listing>, StorageError>> {
+    fn list(&self, dir: KeyDir) -> BoxedFuture<Result<Vec<FileEntry>, StorageError>> {
         let shared = self.handle.shared.clone();
-        Box::pin(blocking::unblock(move || {
-            shared.list(&prefix, blob.as_ref())
-        }))
+        Box::pin(blocking::unblock(move || shared.list(&dir)))
     }
 
-    fn read(
+    fn read(&self, key: Key, max_bytes: u64) -> BoxedFuture<Result<Option<Vec<u8>>, StorageError>> {
+        let shared = self.handle.shared.clone();
+        Box::pin(blocking::unblock(move || shared.read(&key, max_bytes)))
+    }
+
+    fn read_with(
         &self,
         key: Key,
-        blobs: Vec<BlobName>,
-    ) -> BoxedFuture<Result<Option<Record>, StorageError>> {
+        reader: ReadFn,
+    ) -> BoxedFuture<Result<Option<Box<dyn Any + Send>>, StorageError>> {
         let shared = self.handle.shared.clone();
-        Box::pin(blocking::unblock(move || shared.read(&key, &blobs)))
+        Box::pin(blocking::unblock(move || shared.read_with(&key, reader)))
     }
 
     fn commit(&self, changes: Changes) -> BoxedFuture<Result<(), StorageError>> {

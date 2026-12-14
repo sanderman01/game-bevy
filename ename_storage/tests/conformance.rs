@@ -34,7 +34,7 @@ impl Harness for Filesystem {
 
     fn open(&mut self, faults: FaultSwitch) -> UserStorage {
         UserStorage::new(FsStorage::open_with_faults(
-            self.0.path().join("storage"),
+            self.0.path().join("data"),
             faults,
         ))
     }

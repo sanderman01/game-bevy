@@ -1,7 +1,15 @@
 //! The trait a backend implements, and the values that cross it.
 
-use crate::{BlobName, FaultPoint, Key, KeyPrefix};
-use std::{collections::BTreeMap, fmt, future::Future, io, pin::Pin, sync::Arc};
+use crate::{FaultPoint, Key, KeyDir};
+use std::{
+    any::Any,
+    collections::{BTreeMap, HashSet},
+    fmt,
+    future::Future,
+    io,
+    pin::Pin,
+    sync::Arc,
+};
 
 /// A boxed future the caller can poll from a task. `Send` except on wasm, where there is one
 /// thread and a browser backend's futures are not.
@@ -13,24 +21,37 @@ pub type BoxedFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 #[cfg(target_arch = "wasm32")]
 pub type BoxedFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 
-/// A store of records: the filesystem, memory, or a third-party backend.
+/// An open file a reader can seek in.
+pub trait ReadSeek: io::Read + io::Seek {}
+
+impl<T: io::Read + io::Seek + ?Sized> ReadSeek for T {}
+
+/// The reader [`StorageBackend::read_with`] runs on an open file, type-erased so the trait stays
+/// object-safe. [`crate::UserStorage::read_with`] builds it from a typed closure.
+pub type ReadFn = Box<dyn FnOnce(&mut dyn ReadSeek) -> Box<dyn Any + Send> + Send>;
+
+/// A store of files: the filesystem, memory, or a third-party backend.
 ///
-/// Consumers reach it as `dyn` through [`crate::UserStorage`], never by its type. The backend owns
-/// any platform context, such as the signed-in Steam or console user; no method carries a user.
+/// A key is a file's relative path and its value is the file's bytes; what a file holds is the
+/// caller's business. Consumers reach a backend as `dyn` through [`crate::UserStorage`], never by
+/// its type. The backend owns any platform context, such as the signed-in Steam or console user;
+/// no method carries a user.
 ///
 /// Every method returns at once and does its work in the future, which never blocks the thread
 /// that polls it. The futures are `'static`, so a caller can spawn them.
 ///
 /// What a backend guarantees:
-/// - A read sees one committed version of the record: every blob it returns comes from the same
-///   commit. A listing sees one committed version of the store.
-/// - [`StorageBackend::commit`] applies all of its [`Changes`] or none of them, across records,
-///   also when the process dies part way. `Ok` means the changes are committed and every read that
+/// - A read sees one committed version of the file, and a listing one committed version of the
+///   store.
+/// - [`StorageBackend::commit`] applies all of its [`Changes`] or none of them, across files, also
+///   when the process dies part way. `Ok` means the changes are committed and every read that
 ///   starts afterwards sees them.
+/// - A path is never a file and a directory at once. A commit fails, changing nothing, with
+///   [`StorageError::FileDirClash`] when a target is a directory or a parent of a target is a
+///   file. A directory, once made for a file, stays when its files are deleted.
 /// - Commits apply in the order `commit` was called.
 /// - A commit runs once `commit` is called, whether or not its future is polled or kept;
 ///   [`StorageBackend::idle`] waits for it.
-/// - A record exists while it has at least one blob.
 /// - [`StorageBackend::ready`] resolves once the backend has done what it can to be in sync;
 ///   [`StorageBackend::status`] then says how that went. Operations called earlier wait for it.
 ///
@@ -45,21 +66,24 @@ pub trait StorageBackend: Send + Sync + 'static {
 
     fn ready(&self) -> BoxedFuture<Result<(), StorageError>>;
 
-    /// Every record whose key matches `prefix`, ordered by key, each with `blob` read from the same
-    /// commit as the listing when one is asked for and the record has it.
-    fn list(
-        &self,
-        prefix: KeyPrefix,
-        blob: Option<BlobName>,
-    ) -> BoxedFuture<Result<Vec<Listing>, StorageError>>;
+    /// The files directly in `dir`, ordered by key, each with its size. No subdirectories and no
+    /// contents; an absent directory lists empty. Never opens a file.
+    fn list(&self, dir: KeyDir) -> BoxedFuture<Result<Vec<FileEntry>, StorageError>>;
 
-    /// The asked-for blobs of one record, all from one commit. `None` when the record does not
-    /// exist; a blob the record lacks is absent from the [`Record`].
-    fn read(
+    /// The file's bytes; `None` when it does not exist. [`StorageError::TooLarge`] when it holds
+    /// more than `max_bytes`, found without reading past `max_bytes`, also for a file that grows
+    /// while it is read.
+    fn read(&self, key: Key, max_bytes: u64) -> BoxedFuture<Result<Option<Vec<u8>>, StorageError>>;
+
+    /// Runs `reader` on the open file and returns what it returned; `None`, without running it,
+    /// when the file does not exist. Every byte `reader` reads is from one version of the file,
+    /// even when a commit is called while it runs. `reader` should be quick: a commit may wait for
+    /// it.
+    fn read_with(
         &self,
         key: Key,
-        blobs: Vec<BlobName>,
-    ) -> BoxedFuture<Result<Option<Record>, StorageError>>;
+        reader: ReadFn,
+    ) -> BoxedFuture<Result<Option<Box<dyn Any + Send>>, StorageError>>;
 
     /// Applies all of `changes` or none of them, after every commit called before it. Starts at
     /// once; the future only reports the outcome.
@@ -69,7 +93,7 @@ pub trait StorageBackend: Send + Sync + 'static {
     fn idle(&self) -> BoxedFuture<()>;
 }
 
-/// Where a backend stands with the place it keeps records.
+/// Where a backend stands with the place it keeps files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SyncStatus {
     /// Starting up, recovering, or reconciling with a remote. Operations wait.
@@ -121,6 +145,17 @@ pub enum StorageError {
     /// A commit stopped at an armed fault point, as if the process had died there.
     #[error("stopped at fault point {0}")]
     Fault(FaultPoint),
+    /// The file holds more than the read allowed.
+    #[error("{key} holds {size} bytes, more than the {max} allowed")]
+    TooLarge { key: Key, size: u64, max: u64 },
+    /// A commit would write or delete `key`, but a file whose name differs from it only by case
+    /// is there: `on_disk`, relative to the root. Nothing is committed.
+    #[error("{key} clashes with {on_disk}, which differs only by case")]
+    NameClash { key: Key, on_disk: String },
+    /// A commit would make `at` a file and a directory at once: `key` is a directory, a parent of
+    /// it is a file, or the same commit also names a file under it. Nothing is committed.
+    #[error("{key} cannot be written: {at} would be both a file and a directory")]
+    FileDirClash { key: Key, at: String },
 }
 
 impl StorageError {
@@ -145,132 +180,57 @@ impl StorageError {
     }
 }
 
-/// One record of a listing.
+/// One file of a listing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Listing {
+pub struct FileEntry {
     pub key: Key,
-    /// The blob the listing asked for, when the record has it.
-    pub blob: Option<Vec<u8>>,
+    /// In bytes.
+    pub size: u64,
 }
 
-/// Blobs read from one record, all from one commit.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Record {
-    blobs: BTreeMap<BlobName, Vec<u8>>,
-}
-
-impl Record {
-    pub fn get(&self, blob: &BlobName) -> Option<&[u8]> {
-        self.blobs.get(blob).map(Vec::as_slice)
-    }
-
-    pub fn take(&mut self, blob: &BlobName) -> Option<Vec<u8>> {
-        self.blobs.remove(blob)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&BlobName, &[u8])> {
-        self.blobs
-            .iter()
-            .map(|(name, bytes)| (name, bytes.as_slice()))
-    }
-
-    pub fn len(&self) -> usize {
-        self.blobs.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.blobs.is_empty()
-    }
-}
-
-impl FromIterator<(BlobName, Vec<u8>)> for Record {
-    fn from_iter<I: IntoIterator<Item = (BlobName, Vec<u8>)>>(iter: I) -> Self {
-        Self {
-            blobs: iter.into_iter().collect(),
-        }
-    }
-}
-
-/// What a transaction changes, per record, in key order. Built by [`crate::Transaction`]; a
+/// What a transaction writes (`Some`) and deletes (`None`), per file, in key order. Built by
+/// [`crate::Transaction`], which never lets one target be a parent directory of another; a
 /// backend reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
-    records: BTreeMap<Key, RecordChange>,
+    files: BTreeMap<Key, Option<Vec<u8>>>,
 }
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
+        self.files.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.records.len()
+        self.files.len()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&Key, &RecordChange)> {
-        self.records.iter()
+    /// Each target: the new bytes, or `None` to delete it.
+    pub fn iter(&self) -> impl Iterator<Item = (&Key, Option<&[u8]>)> {
+        self.files
+            .iter()
+            .map(|(key, bytes)| (key, bytes.as_deref()))
     }
 
-    pub(crate) fn write(&mut self, key: &Key, blob: &BlobName, bytes: Vec<u8>) {
-        self.record(key).blobs.insert(blob.clone(), Some(bytes));
-    }
-
-    pub(crate) fn delete_blob(&mut self, key: &Key, blob: &BlobName) {
-        self.record(key).blobs.insert(blob.clone(), None);
+    pub(crate) fn write(&mut self, key: &Key, bytes: Vec<u8>) {
+        self.files.insert(key.clone(), Some(bytes));
     }
 
     pub(crate) fn delete(&mut self, key: &Key) {
-        self.records.insert(
-            key.clone(),
-            RecordChange {
-                clears: true,
-                blobs: BTreeMap::new(),
-            },
-        );
+        self.files.insert(key.clone(), None);
     }
 
-    fn record(&mut self, key: &Key) -> &mut RecordChange {
-        self.records.entry(key.clone()).or_default()
-    }
-}
-
-/// The change to one record: optionally drop every blob first, then write or delete single blobs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RecordChange {
-    clears: bool,
-    blobs: BTreeMap<BlobName, Option<Vec<u8>>>,
-}
-
-impl RecordChange {
-    /// Whether the record's existing blobs are dropped before [`RecordChange::blobs`] apply.
-    pub fn clears(&self) -> bool {
-        self.clears
-    }
-
-    /// Blobs to write (`Some`) or delete (`None`).
-    pub fn blobs(&self) -> impl Iterator<Item = (&BlobName, Option<&[u8]>)> {
-        self.blobs
-            .iter()
-            .map(|(name, bytes)| (name, bytes.as_deref()))
-    }
-
-    /// Whether an existing blob survives this change unchanged.
-    pub fn keeps(&self, existing: &BlobName) -> bool {
-        !self.clears && !self.blobs.contains_key(existing)
-    }
-
-    /// The record's blobs after this change, from its blobs before.
-    pub fn apply(&self, mut blobs: BTreeMap<BlobName, Vec<u8>>) -> BTreeMap<BlobName, Vec<u8>> {
-        if self.clears {
-            blobs.clear();
-        }
-        for (name, bytes) in &self.blobs {
-            match bytes {
-                Some(bytes) => blobs.insert(name.clone(), bytes.clone()),
-                None => blobs.remove(name),
-            };
-        }
-        blobs
+    /// The first target that sits under another target, which would have to be a directory.
+    pub(crate) fn clash(&self) -> Option<StorageError> {
+        let targets: HashSet<&str> = self.files.keys().map(Key::as_str).collect();
+        self.files.keys().find_map(|key| {
+            key.ancestors()
+                .find(|dir| targets.contains(dir))
+                .map(|dir| StorageError::FileDirClash {
+                    key: key.clone(),
+                    at: dir.to_owned(),
+                })
+        })
     }
 }
 
@@ -287,5 +247,19 @@ mod tests {
         let other = StorageError::io("write", io::Error::from(io::ErrorKind::NotFound));
         assert!(!other.is_storage_full());
         assert!(!StorageError::Corrupt("x".into()).is_storage_full());
+    }
+
+    #[test]
+    fn a_target_under_another_clashes() {
+        let key = |key: &str| Key::new(key).unwrap();
+        let mut changes = Changes::default();
+        changes.write(&key("a/b.txt"), Vec::new());
+        changes.write(&key("a-b"), Vec::new());
+        assert!(changes.clash().is_none());
+        changes.delete(&key("a"));
+        let Some(StorageError::FileDirClash { key: clashing, at }) = changes.clash() else {
+            panic!("a and a/b.txt clash");
+        };
+        assert_eq!((clashing.as_str(), at.as_str()), ("a/b.txt", "a"));
     }
 }

@@ -1,14 +1,16 @@
-//! `ename_storage` -- user storage: saves, custom presets and other data a player creates.
+//! `ename_storage` -- user storage: saves, custom presets and other files a player's game writes.
 //!
 //! No game code reads or writes user files directly. It goes through [`UserStorage`], a handle to
-//! one [`StorageBackend`] the app installs: records addressed by logical [`Key`]s, each a small
-//! set of named blobs, written in transactions that commit all or nothing. Every operation
-//! returns a future, so it works on wasm and never blocks a frame.
+//! one [`StorageBackend`] the app installs. A [`Key`] is a file's relative path
+//! (`saves/save_001.zip`) and its value is the file's bytes; what a file holds is the caller's
+//! business. Writes and deletes go in transactions that commit all or nothing, across files.
+//! Every operation returns a future, so it works on wasm and never blocks a frame.
 //!
-//! Backends: [`FsStorage`] (desktop, a write-ahead journal makes multi-record commits atomic),
-//! [`MemoryStorage`] (volatile, for the browser and tests), and any a project writes itself.
-//! [`conformance`] checks a backend, including recovery from a commit stopped at each
-//! [`FaultPoint`]. With the `bevy` feature, [`StoragePlugin`] installs one.
+//! Backends: [`FsStorage`] (desktop: each key a file at its path, a write-ahead journal in
+//! `storage/` makes multi-file commits atomic), [`MemoryStorage`] (volatile, for the browser and
+//! tests), and any a project writes itself. [`conformance`] checks a backend, including recovery
+//! from a commit stopped at each [`FaultPoint`]. With the `bevy` feature, [`StoragePlugin`]
+//! installs one.
 //!
 //! A leaf crate: no first-party dependencies. `ename_engine` adds the plugin with the persistent
 //! data directory. See `docs/user-storage.md` and `docs/design/crate-layout.md`.
@@ -26,13 +28,12 @@ mod storage;
 
 pub use crate::{
     backend::{
-        BoxedFuture, Changes, Listing, Record, RecordChange, StorageBackend, StorageError,
-        SyncStatus,
+        BoxedFuture, Changes, FileEntry, ReadFn, ReadSeek, StorageBackend, StorageError, SyncStatus,
     },
     fault::{FaultPoint, FaultSwitch},
     key::{
-        BlobName, InvalidName, Key, KeyPrefix, MAX_BLOB_NAME_LEN, MAX_KEY_DEPTH, MAX_KEY_LEN,
-        MAX_SEGMENT_LEN, NameError,
+        InvalidName, Key, KeyDir, MAX_KEY_DEPTH, MAX_KEY_LEN, MAX_SEGMENT_LEN, NameError,
+        RESERVED_SEGMENT,
     },
     memory::MemoryStorage,
     storage::{Transaction, UserStorage},

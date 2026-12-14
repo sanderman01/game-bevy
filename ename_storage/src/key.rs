@@ -1,6 +1,6 @@
-//! Record keys and blob names, and the grammar every backend can store.
+//! File keys and directories, and the grammar every backend can store.
 
-use std::{borrow::Cow, cmp::Ordering, fmt};
+use std::{cmp::Ordering, fmt};
 
 /// Longest segment of a key, in bytes.
 pub const MAX_SEGMENT_LEN: usize = 64;
@@ -8,8 +8,9 @@ pub const MAX_SEGMENT_LEN: usize = 64;
 pub const MAX_KEY_LEN: usize = 128;
 /// Most segments in a key.
 pub const MAX_KEY_DEPTH: usize = 8;
-/// Longest blob name, in bytes.
-pub const MAX_BLOB_NAME_LEN: usize = 32;
+
+/// The first segment the filesystem backend keeps its own files under, which no key may use.
+pub const RESERVED_SEGMENT: &str = "storage";
 
 /// Windows device names, which no file or directory may be called, with or without an extension.
 const DEVICE_NAMES: [&str; 24] = [
@@ -17,12 +18,12 @@ const DEVICE_NAMES: [&str; 24] = [
     "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-/// Why a key, key prefix or blob name was rejected.
+/// Why a key or directory was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidName {
     #[error("is empty")]
     Empty,
-    #[error("is longer than its limit")]
+    #[error("is longer than 128 bytes")]
     TooLong,
     #[error("has more than 8 segments")]
     TooDeep,
@@ -30,15 +31,22 @@ pub enum InvalidName {
     EmptySegment,
     #[error("has a segment longer than 64 bytes")]
     SegmentTooLong,
-    #[error("may only contain 'a'-'z', '0'-'9', '-' and '_', and '/' between segments")]
+    #[error(
+        "may only contain 'a'-'z', '0'-'9', '-' and '_', '.' in the file name, and '/' between \
+         segments"
+    )]
     InvalidCharacter,
     #[error("has a segment that does not start with a letter or digit")]
     InvalidStart,
+    #[error("has a file name that ends with '.'")]
+    InvalidEnd,
     #[error("has a segment that is a Windows device name")]
     DeviceName,
+    #[error("starts with the reserved segment \"storage\"")]
+    Reserved,
 }
 
-/// A key, key prefix or blob name that failed validation.
+/// A key or directory that failed validation.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("storage {what} {value:?} {reason}")]
 pub struct NameError {
@@ -47,65 +55,55 @@ pub struct NameError {
     pub reason: InvalidName,
 }
 
-/// One segment: lowercase ASCII letters, digits, `-` and `_`, starting with a letter or digit, at
-/// most `max` bytes, not a Windows device name.
+/// One segment: lowercase ASCII letters, digits, `-` and `_`, and `.` when it is a file name;
+/// starts with a letter or digit, a file name does not end with `.`, at most 64 bytes, and the
+/// part before the first `.` is not a Windows device name.
 ///
 /// Lowercase only, so two keys never differ only by case and collide on a case-insensitive
-/// filesystem. No `.`, so `.` and `..` cannot occur, Windows never strips a trailing dot, and a
-/// backend can use dotted names for its own files.
-const fn check_segment(bytes: &[u8], max: usize) -> Result<(), InvalidName> {
+/// filesystem. A segment never starts with `.`, so `.` and `..` cannot occur, and a file name never
+/// ends with one, which Windows would strip.
+fn check_segment(segment: &str, file_name: bool) -> Result<(), InvalidName> {
+    let bytes = segment.as_bytes();
     if bytes.is_empty() {
         return Err(InvalidName::EmptySegment);
     }
-    if bytes.len() > max {
+    if bytes.len() > MAX_SEGMENT_LEN {
         return Err(InvalidName::SegmentTooLong);
     }
-    let mut i = 0;
-    while i < bytes.len() {
-        if !matches!(bytes[i], b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_') {
-            return Err(InvalidName::InvalidCharacter);
-        }
-        i += 1;
+    let allowed = |byte: &u8| {
+        matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_') || (file_name && *byte == b'.')
+    };
+    if !bytes.iter().all(allowed) {
+        return Err(InvalidName::InvalidCharacter);
     }
     if !matches!(bytes[0], b'a'..=b'z' | b'0'..=b'9') {
         return Err(InvalidName::InvalidStart);
     }
-    let mut d = 0;
-    while d < DEVICE_NAMES.len() {
-        if is_same(bytes, DEVICE_NAMES[d].as_bytes()) {
-            return Err(InvalidName::DeviceName);
-        }
-        d += 1;
+    if bytes.ends_with(b".") {
+        return Err(InvalidName::InvalidEnd);
+    }
+    let stem = segment.split('.').next().unwrap_or(segment);
+    if DEVICE_NAMES.contains(&stem) {
+        return Err(InvalidName::DeviceName);
     }
     Ok(())
 }
 
-const fn is_same(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// Checks segments separated by `/`. An empty string has no segments.
-fn check_path(value: &str) -> Result<usize, InvalidName> {
+/// Checks segments separated by `/`, the last one a file name when `file` is set. An empty string
+/// has no segments.
+fn check_path(value: &str, file: bool) -> Result<usize, InvalidName> {
     if value.is_empty() {
         return Ok(0);
     }
     if value.len() > MAX_KEY_LEN {
         return Err(InvalidName::TooLong);
     }
-    let mut depth = 0;
-    for segment in value.split('/') {
-        check_segment(segment.as_bytes(), MAX_SEGMENT_LEN)?;
-        depth += 1;
+    let depth = value.split('/').count();
+    for (i, segment) in value.split('/').enumerate() {
+        check_segment(segment, file && i + 1 == depth)?;
+        if i == 0 && segment == RESERVED_SEGMENT {
+            return Err(InvalidName::Reserved);
+        }
     }
     if depth > MAX_KEY_DEPTH {
         return Err(InvalidName::TooDeep);
@@ -113,13 +111,23 @@ fn check_path(value: &str) -> Result<usize, InvalidName> {
     Ok(depth)
 }
 
-/// The logical address of a record, such as `saves/<session>/<save>` or `difficulty/<name>`.
+/// The address of one file: its relative path, such as `saves/save_001.zip` or
+/// `settings/input.toml`. A value is the file's bytes; what they hold is the caller's business.
 ///
 /// One to eight segments separated by `/`, at most 128 bytes. Each segment is 1 to 64 bytes of
-/// `a`-`z`, `0`-`9`, `-` and `_`, starts with a letter or digit, and is not a Windows device name
-/// (`con`, `nul`, `com1`, ...). A UUID in its usual lowercase form is a valid segment. A key is not
-/// a path: only the filesystem backend maps it to one. A user-chosen display name belongs in a
-/// blob, not in the key.
+/// `a`-`z`, `0`-`9`, `-` and `_`, and starts with a letter or digit. The last one, the file name,
+/// may also hold `.` (`quicksave.tar.zip`), but does not end with one. No segment, nor the part of
+/// the file name before its first `.`, is a Windows device name (`con`, `nul.zip`, `com1.tar.zip`).
+/// The first segment is never `storage`, where the filesystem backend keeps its own files.
+///
+/// ```ignore
+/// # use ename_storage::Key;
+/// let key = Key::new("saves/save_001.zip").unwrap();
+/// assert_eq!(key.file_name(), "save_001.zip");
+/// assert_eq!(key.dir().as_str(), "saves");
+/// assert!(Key::new("saves/Save 1.zip").is_err());
+/// assert!(Key::new("saves/nul.zip").is_err());
+/// ```
 ///
 /// Keys order by segments, so `a/b` sorts before `a-b`.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -128,7 +136,7 @@ pub struct Key(String);
 impl Key {
     pub fn new(key: impl Into<String>) -> Result<Self, NameError> {
         let key = key.into();
-        match check_path(&key) {
+        match check_path(&key, true) {
             Ok(0) => Err(error("key", key, InvalidName::Empty)),
             Ok(_) => Ok(Self(key)),
             Err(reason) => Err(error("key", key, reason)),
@@ -152,9 +160,23 @@ impl Key {
         self.0.split('/')
     }
 
-    /// This key with one more segment.
-    pub fn child(&self, segment: &str) -> Result<Self, NameError> {
-        Self::new(format!("{}/{segment}", self.0))
+    /// The last segment.
+    pub fn file_name(&self) -> &str {
+        self.0.rsplit('/').next().unwrap_or(&self.0)
+    }
+
+    /// The directory the file is in; the root for a one-segment key.
+    pub fn dir(&self) -> KeyDir {
+        KeyDir(
+            self.0
+                .rsplit_once('/')
+                .map_or_else(String::new, |(dir, _)| dir.to_owned()),
+        )
+    }
+
+    /// The paths of the directories above the file, nearest the root first: `a`, `a/b` for `a/b/c`.
+    pub(crate) fn ancestors(&self) -> impl Iterator<Item = &str> {
+        self.0.match_indices('/').map(|(end, _)| &self.0[..end])
     }
 }
 
@@ -182,18 +204,20 @@ impl fmt::Debug for Key {
     }
 }
 
-/// Leading whole segments of a key, for listing: `saves` matches `saves/a/1` and `saves` itself,
-/// never `saves-old/1`. The empty prefix matches every key.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct KeyPrefix(String);
+/// A directory of keys, for listing: `saves`, or the root (empty). Zero to seven segments with the
+/// grammar of a [`Key`]'s directories, so no `.`, and never `storage` first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct KeyDir(String);
 
-impl KeyPrefix {
-    /// Same grammar as [`Key`], except that it may be empty.
-    pub fn new(prefix: impl Into<String>) -> Result<Self, NameError> {
-        let prefix = prefix.into();
-        match check_path(&prefix) {
-            Ok(_) => Ok(Self(prefix)),
-            Err(reason) => Err(error("key prefix", prefix, reason)),
+impl KeyDir {
+    pub fn new(dir: impl Into<String>) -> Result<Self, NameError> {
+        let dir = dir.into();
+        match check_path(&dir, false) {
+            Ok(depth) if depth >= MAX_KEY_DEPTH => {
+                Err(error("key directory", dir, InvalidName::TooDeep))
+            }
+            Ok(_) => Ok(Self(dir)),
+            Err(reason) => Err(error("key directory", dir, reason)),
         }
     }
 
@@ -205,82 +229,32 @@ impl KeyPrefix {
         Self::new(join(segments))
     }
 
-    /// Every key.
-    pub fn all() -> Self {
+    /// The root, which holds the keys of one segment.
+    pub fn root() -> Self {
         Self::default()
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn matches(&self, key: &Key) -> bool {
+    pub fn is_root(&self) -> bool {
         self.0.is_empty()
-            || key
-                .0
-                .strip_prefix(&self.0)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    }
-}
-
-impl From<Key> for KeyPrefix {
-    fn from(key: Key) -> Self {
-        Self(key.0)
-    }
-}
-
-impl fmt::Display for KeyPrefix {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// The name of one blob of a record, such as `meta`, `thumbnail` or `state`: one key segment of
-/// at most 32 bytes.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BlobName(Cow<'static, str>);
-
-impl BlobName {
-    pub fn new(name: impl Into<String>) -> Result<Self, NameError> {
-        let name = name.into();
-        match check_blob(&name) {
-            Ok(()) => Ok(Self(Cow::Owned(name))),
-            Err(reason) => Err(error("blob name", name, reason)),
-        }
-    }
-
-    /// Validates during const evaluation, so a bad literal in a `const` fails the build.
-    pub const fn from_static(name: &'static str) -> Self {
-        match check_blob(name) {
-            Ok(()) => Self(Cow::Borrowed(name)),
-            Err(_) => panic!("invalid blob name: see `BlobName` for the grammar"),
-        }
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The key of the file `name` in this directory.
+    pub fn file(&self, name: &str) -> Result<Key, NameError> {
+        if self.0.is_empty() {
+            Key::new(name)
+        } else {
+            Key::new(format!("{}/{name}", self.0))
+        }
+    }
 }
 
-const fn check_blob(name: &str) -> Result<(), InvalidName> {
-    if name.is_empty() {
-        return Err(InvalidName::Empty);
-    }
-    if name.len() > MAX_BLOB_NAME_LEN {
-        return Err(InvalidName::TooLong);
-    }
-    check_segment(name.as_bytes(), MAX_BLOB_NAME_LEN)
-}
-
-impl fmt::Display for BlobName {
+impl fmt::Display for KeyDir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
-    }
-}
-
-impl fmt::Debug for BlobName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "BlobName({:?})", self.0)
     }
 }
 
@@ -311,22 +285,26 @@ fn error(what: &'static str, value: String, reason: InvalidName) -> NameError {
 mod tests {
     use super::*;
 
-    const META: BlobName = BlobName::from_static("meta");
-
     #[test]
     fn accepts_valid_keys() {
         for key in [
             "a",
-            "saves/3f2b8c1e-9d4a-4f7b-8a2e-1c5d6e7f8a9b/0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e",
-            "difficulty/hard_mode",
+            "saves/save_001.zip",
+            "saves/quicksave.tar.zip",
+            "saves/a..b",
+            "settings/input.toml",
+            "difficulty/hard_mode.ron",
+            "3f2b8c1e-9d4a-4f7b-8a2e-1c5d6e7f8a9b",
             "a/b/c/d/e/f/g/h",
             "com10",
-            "console",
+            "console.zip",
+            "nulx.zip",
+            "storage.txt",
+            "my/storage",
             "2d",
         ] {
             assert!(Key::new(key).is_ok(), "{key}");
         }
-        assert_eq!(META.as_str(), "meta");
     }
 
     #[test]
@@ -341,18 +319,28 @@ mod tests {
             ("a/b/c/d/e/f/g/h/i", InvalidName::TooDeep),
             (segment.as_str(), InvalidName::SegmentTooLong),
             ("Saves", InvalidName::InvalidCharacter),
-            ("a.b", InvalidName::InvalidCharacter),
-            ("..", InvalidName::InvalidCharacter),
-            (".", InvalidName::InvalidCharacter),
+            ("saves/Save 1.zip", InvalidName::InvalidCharacter),
+            ("Desktop.ini", InvalidName::InvalidCharacter),
+            ("a.b/c", InvalidName::InvalidCharacter),
             ("a\\b", InvalidName::InvalidCharacter),
-            ("a b", InvalidName::InvalidCharacter),
             ("c:", InvalidName::InvalidCharacter),
             ("ä", InvalidName::InvalidCharacter),
+            ("..", InvalidName::InvalidStart),
+            (".", InvalidName::InvalidStart),
+            ("a/../b", InvalidName::InvalidCharacter),
+            ("saves/..", InvalidName::InvalidStart),
+            (".ds_store", InvalidName::InvalidStart),
             ("-a", InvalidName::InvalidStart),
             ("_a", InvalidName::InvalidStart),
+            ("a.", InvalidName::InvalidEnd),
+            ("saves/a.zip.", InvalidName::InvalidEnd),
             ("nul", InvalidName::DeviceName),
+            ("nul.zip", InvalidName::DeviceName),
+            ("saves/con.tar.zip", InvalidName::DeviceName),
             ("saves/com1", InvalidName::DeviceName),
             ("lpt9/a", InvalidName::DeviceName),
+            ("storage", InvalidName::Reserved),
+            ("storage/lock", InvalidName::Reserved),
         ];
         for (key, reason) in cases {
             assert_eq!(Key::new(key).unwrap_err().reason, reason, "{key:?}");
@@ -369,34 +357,20 @@ mod tests {
     }
 
     #[test]
-    fn blob_names_are_one_short_segment() {
-        assert!(BlobName::new("thumbnail").is_ok());
-        assert!(BlobName::new("a".repeat(32)).is_ok());
-        assert_eq!(
-            BlobName::new("a".repeat(33)).unwrap_err().reason,
-            InvalidName::TooLong
-        );
-        assert_eq!(
-            BlobName::new("a/b").unwrap_err().reason,
-            InvalidName::InvalidCharacter
-        );
-        assert_eq!(BlobName::new("").unwrap_err().reason, InvalidName::Empty);
-        assert_eq!(
-            BlobName::new("aux").unwrap_err().reason,
-            InvalidName::DeviceName
-        );
-    }
-
-    #[test]
-    fn prefix_matches_whole_segments() {
-        let key = Key::new("saves/a/1").unwrap();
-        for prefix in ["", "saves", "saves/a", "saves/a/1"] {
-            assert!(KeyPrefix::new(prefix).unwrap().matches(&key), "{prefix}");
+    fn directories_hold_no_dots_and_leave_room_for_a_file() {
+        assert!(KeyDir::new("").unwrap().is_root());
+        assert!(KeyDir::new("saves/old").is_ok());
+        assert!(KeyDir::new("a/b/c/d/e/f/g").is_ok());
+        let cases = [
+            ("a/b/c/d/e/f/g/h", InvalidName::TooDeep),
+            ("saves.old", InvalidName::InvalidCharacter),
+            ("saves/", InvalidName::EmptySegment),
+            ("storage", InvalidName::Reserved),
+            ("aux", InvalidName::DeviceName),
+        ];
+        for (dir, reason) in cases {
+            assert_eq!(KeyDir::new(dir).unwrap_err().reason, reason, "{dir:?}");
         }
-        for prefix in ["save", "saves/a/1/x", "saves/b", "saves-old"] {
-            assert!(!KeyPrefix::new(prefix).unwrap().matches(&key), "{prefix}");
-        }
-        assert!(KeyPrefix::new("saves/").is_err());
     }
 
     #[test]
@@ -411,23 +385,28 @@ mod tests {
     }
 
     #[test]
-    fn builds_from_segments() {
-        let key = Key::from_segments(["saves", "s1", "a"]).unwrap();
-        assert_eq!(key.as_str(), "saves/s1/a");
-        assert_eq!(key.child("b").unwrap().as_str(), "saves/s1/a/b");
-        assert!(Key::from_segments(["saves", "S1"]).is_err());
+    fn splits_into_directory_and_file_name() {
+        let key = Key::from_segments(["saves", "old", "save_001.zip"]).unwrap();
+        assert_eq!(key.as_str(), "saves/old/save_001.zip");
+        assert_eq!(key.file_name(), "save_001.zip");
+        assert_eq!(key.dir(), KeyDir::new("saves/old").unwrap());
+        assert_eq!(key.ancestors().collect::<Vec<_>>(), ["saves", "saves/old"]);
         assert_eq!(
-            KeyPrefix::from_segments(Vec::<&str>::new()).unwrap(),
-            KeyPrefix::all()
+            key.dir().file("save_002.zip").unwrap().file_name(),
+            "save_002.zip"
         );
+
+        let top = Key::new("top.txt").unwrap();
+        assert!(top.dir().is_root());
+        assert_eq!(top.ancestors().count(), 0);
+        assert_eq!(KeyDir::root().file("top.txt").unwrap(), top);
+        assert!(KeyDir::root().file("storage").is_err());
+        assert!(Key::from_segments(["saves", "S1"]).is_err());
     }
 
     #[test]
     fn error_names_what_was_rejected() {
-        let err = BlobName::new("Meta").unwrap_err();
-        assert!(
-            err.to_string().starts_with("storage blob name \"Meta\""),
-            "{err}"
-        );
+        let err = Key::new("Meta").unwrap_err();
+        assert!(err.to_string().starts_with("storage key \"Meta\""), "{err}");
     }
 }

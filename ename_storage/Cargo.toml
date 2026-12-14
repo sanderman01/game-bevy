@@ -16,6 +16,10 @@ async-lock.workspace = true
 # Runs reads' blocking file io off the caller's thread. Already in `Cargo.lock` via Bevy.
 blocking.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# `access(2)`, to check that a commit can write a file's directory before its commit point.
+libc.workspace = true
+
 [features]
 default = ["bevy"]
 # `StoragePlugin`, the `UserStorage` resource and `StorageTask`. Off for a tool or a backend crate

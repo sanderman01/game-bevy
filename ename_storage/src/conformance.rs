@@ -1,6 +1,6 @@
-//! A conformance suite any backend can run, a third-party one included: reads, listing,
-//! transaction atomicity, sync state, and recovery from a commit stopped at each fault point the
-//! backend implements.
+//! A conformance suite any backend can run, a third-party one included: reads, listing, bounded
+//! and partial reads, transaction atomicity, the file and directory rule, sync state, and recovery
+//! from a commit stopped at each fault point the backend implements.
 //!
 //! ```ignore
 //! struct MyHarness { /* a fresh store per `reset` */ }
@@ -15,17 +15,17 @@
 //! The checks block on the backend's futures with `futures_lite::future::block_on`, so a backend
 //! whose futures need a particular runtime runs its harness inside one.
 
-use crate::{
-    BlobName, FaultPoint, FaultSwitch, Key, KeyPrefix, StorageError, SyncStatus, UserStorage,
-};
+use crate::{FaultPoint, FaultSwitch, Key, KeyDir, StorageError, SyncStatus, UserStorage};
 use futures_lite::future::block_on;
 use std::{
     collections::BTreeMap,
+    io::SeekFrom,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Duration,
 };
 
 /// What the suite needs from a backend under test.
@@ -36,7 +36,7 @@ pub trait Harness {
     /// Opens the store as it is now. The suite arms `faults` before a commit it means to stop.
     fn open(&mut self, faults: FaultSwitch) -> UserStorage;
 
-    /// Whether the records outlive their handles: dropping every handle and opening again stands
+    /// Whether the files outlive their handles: dropping every handle and opening again stands
     /// for a restart. False for the in-memory backend, whose fault checks then go on with the
     /// same handle.
     fn persistent(&self) -> bool;
@@ -59,31 +59,51 @@ pub const CHECKS: &[Check] = &[
         run: empty_store,
     },
     Check {
-        name: "blobs read back",
-        run: blobs_read_back,
+        name: "files read back, and list with their sizes",
+        run: files_read_back,
     },
     Check {
-        name: "blobs are replaced and deleted one by one",
-        run: blobs_change_one_by_one,
+        name: "files are replaced and deleted",
+        run: files_change,
     },
     Check {
         name: "later changes in a transaction win",
         run: later_changes_win,
     },
     Check {
-        name: "a transaction spans records",
-        run: transaction_spans_records,
+        name: "a transaction spans files",
+        run: transaction_spans_files,
     },
     Check {
         name: "listing",
         run: listing,
     },
     Check {
+        name: "reads are bounded",
+        run: bounded_reads,
+    },
+    Check {
+        name: "read_with seeks and reads part of a file",
+        run: partial_reads,
+    },
+    Check {
+        name: "read_with reads one version while a commit runs",
+        run: partial_reads_are_never_torn,
+    },
+    Check {
+        name: "every valid key can be stored",
+        run: key_grammar,
+    },
+    Check {
+        name: "a path is never a file and a directory at once",
+        run: file_dir_clashes,
+    },
+    Check {
         name: "sync state",
         run: sync_state,
     },
     Check {
-        name: "records survive a restart",
+        name: "files survive a restart",
         run: survives_restart,
     },
     Check {
@@ -121,12 +141,15 @@ pub fn run_all(harness: &mut dyn Harness) {
     }
 }
 
-const META: BlobName = BlobName::from_static("meta");
-const STATE: BlobName = BlobName::from_static("state");
-const THUMBNAIL: BlobName = BlobName::from_static("thumbnail");
+/// Large enough for any file the suite writes.
+const MAX: u64 = 4 << 20;
 
 fn key(key: &str) -> Key {
     Key::new(key).expect("the suite's keys are valid")
+}
+
+fn dir(dir: &str) -> KeyDir {
+    KeyDir::new(dir).expect("the suite's directories are valid")
 }
 
 fn open_ready(harness: &mut dyn Harness) -> UserStorage {
@@ -135,37 +158,45 @@ fn open_ready(harness: &mut dyn Harness) -> UserStorage {
     storage
 }
 
-/// Every record with every blob the suite uses.
-fn contents(storage: &UserStorage) -> BTreeMap<String, BTreeMap<String, Vec<u8>>> {
-    let listing = block_on(storage.list(&KeyPrefix::all(), None)).expect("list");
-    listing
-        .into_iter()
-        .map(|entry| {
-            let record = block_on(storage.read_record(&entry.key, &[META, STATE, THUMBNAIL]))
+type Contents = BTreeMap<String, Vec<u8>>;
+
+/// Every file in `dirs`, read whole.
+fn contents_of(storage: &UserStorage, dirs: &[&str]) -> Contents {
+    let mut contents = Contents::new();
+    for name in dirs {
+        for entry in block_on(storage.list(&dir(name))).expect("list") {
+            let bytes = block_on(storage.read(&entry.key, MAX))
                 .expect("read")
-                .expect("a listed record exists");
-            let blobs = record
-                .iter()
-                .map(|(name, bytes)| (name.to_string(), bytes.to_vec()))
-                .collect();
-            (entry.key.to_string(), blobs)
-        })
+                .expect("a listed file exists");
+            assert_eq!(
+                bytes.len() as u64,
+                entry.size,
+                "{} is listed with its size",
+                entry.key
+            );
+            contents.insert(entry.key.to_string(), bytes);
+        }
+    }
+    contents
+}
+
+/// Files with text contents, in the shape [`contents_of`] returns.
+fn expected(files: &[(&str, &str)]) -> Contents {
+    files
+        .iter()
+        .map(|(key, text)| (key.to_string(), text.as_bytes().to_vec()))
         .collect()
 }
 
-/// Records with text blobs, in the shape [`contents`] returns.
-fn expected(
-    records: &[(&str, &[(&BlobName, &str)])],
-) -> BTreeMap<String, BTreeMap<String, Vec<u8>>> {
-    records
-        .iter()
-        .map(|(key, blobs)| {
-            let blobs = blobs
-                .iter()
-                .map(|(name, text)| (name.to_string(), text.as_bytes().to_vec()))
-                .collect();
-            (key.to_string(), blobs)
-        })
+fn read(storage: &UserStorage, name: &str) -> Option<Vec<u8>> {
+    block_on(storage.read(&key(name), MAX)).expect("read")
+}
+
+fn listed(storage: &UserStorage, name: &str) -> Vec<(String, u64)> {
+    block_on(storage.list(&dir(name)))
+        .expect("list")
+        .into_iter()
+        .map(|entry| (entry.key.to_string(), entry.size))
         .collect()
 }
 
@@ -175,192 +206,406 @@ fn commit(storage: &UserStorage, build: impl FnOnce(&mut crate::Transaction)) {
     block_on(txn.commit()).expect("commit");
 }
 
-fn empty_store(harness: &mut dyn Harness) {
-    let storage = open_ready(harness);
-    assert!(
-        block_on(storage.list(&KeyPrefix::all(), Some(&META)))
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(block_on(storage.read(&key("a"), &META)).unwrap(), None);
-    assert_eq!(
-        block_on(storage.read_record(&key("a"), &[META])).unwrap(),
-        None
-    );
-    block_on(storage.begin().commit()).expect("an empty transaction commits");
-    assert!(contents(&storage).is_empty());
+fn try_commit(
+    storage: &UserStorage,
+    build: impl FnOnce(&mut crate::Transaction),
+) -> Result<(), StorageError> {
+    let mut txn = storage.begin();
+    build(&mut txn);
+    block_on(txn.commit())
 }
 
-fn blobs_read_back(harness: &mut dyn Harness) {
+fn empty_store(harness: &mut dyn Harness) {
+    let storage = open_ready(harness);
+    assert!(listed(&storage, "").is_empty(), "the root lists empty");
+    assert!(listed(&storage, "saves").is_empty());
+    assert_eq!(read(&storage, "a"), None);
+    let ran = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let ran = ran.clone();
+        move |_: &mut dyn crate::ReadSeek| ran.store(true, Ordering::Relaxed)
+    };
+    assert_eq!(
+        block_on(storage.read_with(&key("a"), reader)).unwrap(),
+        None
+    );
+    assert!(
+        !ran.load(Ordering::Relaxed),
+        "no reader runs for a missing file"
+    );
+    block_on(storage.begin().commit()).expect("an empty transaction commits");
+}
+
+fn files_read_back(harness: &mut dyn Harness) {
     let storage = open_ready(harness);
     let big: Vec<u8> = (0..1 << 20).map(|i: u32| (i % 251) as u8).collect();
     commit(&storage, |txn| {
-        txn.write(&key("saves/s/1"), &META, b"meta".as_slice())
-            .write(&key("saves/s/1"), &STATE, big.clone())
-            .write(&key("saves/s/1"), &THUMBNAIL, Vec::new());
+        txn.write(&key("saves/save_001.zip"), big.clone())
+            .write(&key("saves/empty.bin"), Vec::new())
+            .write(&key("settings/input.toml"), b"keys".as_slice())
+            .write(&key("top.txt"), b"top".as_slice());
     });
-    let record = block_on(storage.read_record(&key("saves/s/1"), &[META, STATE, THUMBNAIL]))
-        .unwrap()
-        .expect("written record exists");
-    assert_eq!(record.get(&META), Some(b"meta".as_slice()));
-    assert_eq!(record.get(&STATE), Some(big.as_slice()));
+    assert_eq!(read(&storage, "saves/save_001.zip"), Some(big.clone()));
     assert_eq!(
-        record.get(&THUMBNAIL),
-        Some(b"".as_slice()),
-        "an empty blob is a blob"
+        read(&storage, "saves/empty.bin"),
+        Some(Vec::new()),
+        "an empty file is a file"
     );
     assert_eq!(
-        block_on(storage.read(&key("saves/s/1"), &META)).unwrap(),
-        Some(b"meta".to_vec())
+        read(&storage, "settings/input.toml"),
+        Some(b"keys".to_vec())
     );
-    let other = BlobName::from_static("other");
     assert_eq!(
-        block_on(storage.read(&key("saves/s/1"), &other)).unwrap(),
-        None
+        listed(&storage, "saves"),
+        [
+            ("saves/empty.bin".to_owned(), 0),
+            ("saves/save_001.zip".to_owned(), big.len() as u64)
+        ]
     );
-    let partial = block_on(storage.read_record(&key("saves/s/1"), &[META, other]))
-        .unwrap()
-        .unwrap();
-    assert_eq!(partial.len(), 1, "a missing blob is absent from the record");
+    assert_eq!(
+        listed(&storage, ""),
+        [("top.txt".to_owned(), 3)],
+        "the root lists its own files only, and nothing of the store's"
+    );
+    assert_eq!(read(&storage, "saves/other.zip"), None);
 }
 
-fn blobs_change_one_by_one(harness: &mut dyn Harness) {
+fn files_change(harness: &mut dyn Harness) {
     let storage = open_ready(harness);
     commit(&storage, |txn| {
-        txn.write(&key("a"), &META, b"m1".as_slice())
-            .write(&key("a"), &STATE, b"s1".as_slice());
+        txn.write(&key("a"), b"a1".as_slice())
+            .write(&key("b"), b"b1".as_slice());
     });
     commit(&storage, |txn| {
-        txn.write(&key("a"), &META, b"m2".as_slice());
+        txn.write(&key("a"), b"a2 longer".as_slice());
     });
     assert_eq!(
-        contents(&storage),
-        expected(&[("a", &[(&META, "m2"), (&STATE, "s1")])]),
-        "a write keeps the other blobs"
+        contents_of(&storage, &[""]),
+        expected(&[("a", "a2 longer"), ("b", "b1")]),
+        "a write replaces the whole file and keeps the others"
     );
     commit(&storage, |txn| {
-        txn.delete_blob(&key("a"), &META);
+        txn.write(&key("a"), b"x".as_slice());
     });
-    assert_eq!(contents(&storage), expected(&[("a", &[(&STATE, "s1")])]));
+    assert_eq!(read(&storage, "a"), Some(b"x".to_vec()), "a shorter file");
     commit(&storage, |txn| {
-        txn.delete_blob(&key("a"), &STATE);
+        txn.delete(&key("a"));
     });
-    assert!(
-        contents(&storage).is_empty(),
-        "a record without blobs does not exist"
-    );
+    assert_eq!(contents_of(&storage, &[""]), expected(&[("b", "b1")]));
+    commit(&storage, |txn| {
+        txn.delete(&key("missing")).delete(&key("nothing/here"));
+    });
     assert_eq!(
-        block_on(storage.read_record(&key("a"), &[META])).unwrap(),
-        None
+        contents_of(&storage, &[""]),
+        expected(&[("b", "b1")]),
+        "deleting nothing is fine"
     );
-
-    commit(&storage, |txn| {
-        txn.write(&key("b"), &META, b"m".as_slice())
-            .write(&key("b"), &STATE, b"s".as_slice());
-    });
-    commit(&storage, |txn| {
-        txn.delete(&key("b"));
-    });
-    assert!(contents(&storage).is_empty(), "delete removes the record");
-    commit(&storage, |txn| {
-        txn.delete(&key("missing"))
-            .delete_blob(&key("missing2"), &META);
-    });
-    assert!(contents(&storage).is_empty(), "deleting nothing is fine");
 }
 
 fn later_changes_win(harness: &mut dyn Harness) {
     let storage = open_ready(harness);
     commit(&storage, |txn| {
-        txn.write(&key("a"), &META, b"old".as_slice())
-            .write(&key("a"), &STATE, b"old".as_slice());
+        txn.write(&key("a"), b"old".as_slice());
     });
     commit(&storage, |txn| {
         txn.delete(&key("a"))
-            .write(&key("a"), &META, b"new".as_slice())
-            .write(&key("b"), &META, b"first".as_slice())
-            .delete_blob(&key("b"), &META)
-            .write(&key("c"), &META, b"first".as_slice())
-            .write(&key("c"), &META, b"second".as_slice());
+            .write(&key("a"), b"new".as_slice())
+            .write(&key("b"), b"first".as_slice())
+            .delete(&key("b"))
+            .write(&key("c"), b"first".as_slice())
+            .write(&key("c"), b"second".as_slice());
     });
     assert_eq!(
-        contents(&storage),
-        expected(&[("a", &[(&META, "new")]), ("c", &[(&META, "second")])]),
+        contents_of(&storage, &[""]),
+        expected(&[("a", "new"), ("c", "second")]),
     );
 }
 
-fn transaction_spans_records(harness: &mut dyn Harness) {
+fn transaction_spans_files(harness: &mut dyn Harness) {
     let storage = open_ready(harness);
     commit(&storage, |txn| {
-        txn.write(&key("saves/s/old"), &META, b"old".as_slice());
+        txn.write(&key("saves/old.zip"), b"old".as_slice());
     });
     // Rotating an autosave: the new one and the removal of the oldest in one commit.
     commit(&storage, |txn| {
-        txn.write(&key("saves/s/new"), &META, b"new".as_slice())
-            .write(&key("saves/s/new"), &STATE, b"state".as_slice())
-            .delete(&key("saves/s/old"))
-            .write(&key("difficulty/custom"), &META, b"d".as_slice());
+        txn.write(&key("saves/new.zip"), b"new".as_slice())
+            .delete(&key("saves/old.zip"))
+            .write(&key("difficulty/custom.ron"), b"d".as_slice());
     });
     assert_eq!(
-        contents(&storage),
-        expected(&[
-            ("difficulty/custom", &[(&META, "d")]),
-            ("saves/s/new", &[(&META, "new"), (&STATE, "state")]),
-        ]),
+        contents_of(&storage, &["saves", "difficulty"]),
+        expected(&[("difficulty/custom.ron", "d"), ("saves/new.zip", "new")]),
     );
     let mut dropped = storage.begin();
-    dropped.write(&key("never"), &META, b"x".as_slice());
+    dropped.write(&key("never"), b"x".as_slice());
     drop(dropped);
-    assert_eq!(block_on(storage.read(&key("never"), &META)).unwrap(), None);
+    assert_eq!(read(&storage, "never"), None);
 }
 
 fn listing(harness: &mut dyn Harness) {
     let storage = open_ready(harness);
     commit(&storage, |txn| {
-        txn.write(&key("saves/b/2"), &META, b"b2".as_slice())
-            .write(&key("saves/a/1"), &META, b"a1".as_slice())
-            .write(&key("saves/a/1"), &STATE, b"s".as_slice())
-            .write(&key("saves/a/1/x"), &META, b"nested".as_slice())
-            .write(&key("saves/a-b/3"), &STATE, b"no meta".as_slice())
-            .write(&key("savesx/1"), &META, b"other".as_slice())
-            .write(&key("saves"), &META, b"top".as_slice());
+        txn.write(&key("saves/b.zip"), b"bb".as_slice())
+            .write(&key("saves/a.zip"), b"a".as_slice())
+            .write(&key("saves/a/nested.zip"), b"nested".as_slice())
+            .write(&key("saves/a-b.zip"), b"abc".as_slice())
+            .write(&key("savesx/1"), b"other".as_slice())
+            .write(&key("top"), Vec::new());
     });
-    let list = |prefix: &str, blob: Option<&BlobName>| {
-        block_on(storage.list(&KeyPrefix::new(prefix).unwrap(), blob))
-            .unwrap()
-            .into_iter()
-            .map(|entry| (entry.key.to_string(), entry.blob))
-            .collect::<Vec<_>>()
-    };
-    let some = |bytes: &[u8]| Some(bytes.to_vec());
     assert_eq!(
-        list("saves", Some(&META)),
+        listed(&storage, "saves"),
         [
-            ("saves".to_owned(), some(b"top")),
-            ("saves/a/1".to_owned(), some(b"a1")),
-            ("saves/a/1/x".to_owned(), some(b"nested")),
-            ("saves/a-b/3".to_owned(), None),
-            ("saves/b/2".to_owned(), some(b"b2")),
+            ("saves/a-b.zip".to_owned(), 3),
+            ("saves/a.zip".to_owned(), 1),
+            ("saves/b.zip".to_owned(), 2),
         ],
-        "ordered by segments, the chosen blob when present"
+        "the files directly in the directory, ordered, with sizes, no subdirectories"
     );
     assert_eq!(
-        list("saves/a", None),
-        [
-            ("saves/a/1".to_owned(), None),
-            ("saves/a/1/x".to_owned(), None)
-        ],
-        "a prefix matches whole segments"
+        listed(&storage, "saves/a"),
+        [("saves/a/nested.zip".to_owned(), 6)]
     );
-    assert_eq!(list("", None).len(), 6);
-    assert!(list("nothing", Some(&META)).is_empty());
+    assert_eq!(listed(&storage, ""), [("top".to_owned(), 0)]);
+    assert!(
+        listed(&storage, "nothing").is_empty(),
+        "an absent directory"
+    );
+    assert!(
+        listed(&storage, "top").is_empty(),
+        "a file is not a directory"
+    );
+}
+
+fn bounded_reads(harness: &mut dyn Harness) {
+    let storage = open_ready(harness);
+    commit(&storage, |txn| {
+        txn.write(&key("f"), vec![7; 100])
+            .write(&key("empty"), Vec::new());
+    });
+    match block_on(storage.read(&key("f"), 99)) {
+        Err(StorageError::TooLarge { key: at, size, max }) => {
+            assert_eq!((at, size, max), (key("f"), 100, 99));
+        }
+        other => panic!("a read past its cap: {other:?}"),
+    }
+    assert_eq!(
+        block_on(storage.read(&key("f"), 100)).unwrap(),
+        Some(vec![7; 100])
+    );
+    assert_eq!(
+        block_on(storage.read(&key("empty"), 0)).unwrap(),
+        Some(Vec::new())
+    );
+    assert!(matches!(
+        block_on(storage.read(&key("f"), 0)),
+        Err(StorageError::TooLarge { .. })
+    ));
+    assert_eq!(block_on(storage.read(&key("missing"), 0)).unwrap(), None);
+}
+
+fn partial_reads(harness: &mut dyn Harness) {
+    let storage = open_ready(harness);
+    let bytes: Vec<u8> = (0..65536).map(|i: u32| (i % 253) as u8).collect();
+    commit(&storage, |txn| {
+        txn.write(&key("saves/save_001.zip"), bytes.clone())
+            .write(&key("saves/dir/inner"), b"x".as_slice());
+    });
+    let read = block_on(storage.read_with(&key("saves/save_001.zip"), |file| {
+        let end = file.seek(SeekFrom::End(-16)).unwrap();
+        let mut tail = [0; 16];
+        file.read_exact(&mut tail).unwrap();
+        file.seek(SeekFrom::Start(100)).unwrap();
+        let mut middle = [0; 10];
+        file.read_exact(&mut middle).unwrap();
+        (end, tail, middle, file.stream_position().unwrap())
+    }))
+    .unwrap()
+    .expect("the file exists");
+    assert_eq!(read.0, 65536 - 16);
+    assert_eq!(read.1[..], bytes[65536 - 16..]);
+    assert_eq!(read.2[..], bytes[100..110]);
+    assert_eq!(read.3, 110);
+    assert_eq!(
+        block_on(storage.read_with(&key("saves/dir"), |_| ())).unwrap(),
+        None,
+        "a directory is not a file"
+    );
+    let all = block_on(storage.read_with(&key("saves/save_001.zip"), |file| {
+        let mut all = Vec::new();
+        file.read_to_end(&mut all).map(|_| all)
+    }))
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert_eq!(all, bytes);
+}
+
+/// Reads half the file, commits a new version from inside the reader, waits, then reads the rest:
+/// all of it is the old version.
+fn partial_reads_are_never_torn(harness: &mut dyn Harness) {
+    const LEN: usize = 256 << 10;
+    let storage = open_ready(harness);
+    commit(&storage, |txn| {
+        txn.write(&key("t"), vec![1; LEN]);
+    });
+    let writer = storage.clone();
+    let read = block_on(storage.read_with(&key("t"), move |file| {
+        let mut bytes = vec![0; LEN / 2];
+        file.read_exact(&mut bytes).unwrap();
+        let mut txn = writer.begin();
+        txn.write(&key("t"), vec![2; LEN]);
+        // The commit runs without its future; a backend may hold it until this reader is done.
+        drop(txn.commit());
+        thread::sleep(Duration::from_millis(50));
+        file.read_to_end(&mut bytes).unwrap();
+        bytes
+    }))
+    .unwrap()
+    .unwrap();
+    assert_eq!(read.len(), LEN);
+    assert!(
+        read.iter().all(|&byte| byte == 1),
+        "a read torn by a commit"
+    );
+    block_on(storage.idle());
+    assert_eq!(read_whole(&storage, "t"), vec![2; LEN]);
+}
+
+fn read_whole(storage: &UserStorage, name: &str) -> Vec<u8> {
+    read(storage, name).expect("the file exists")
+}
+
+/// The edges of the key grammar store, list and read back on every backend.
+fn key_grammar(harness: &mut dyn Harness) {
+    let storage = open_ready(harness);
+    let long_name = format!("{}.zip", "n".repeat(60));
+    let longest = format!("{}/{}/{}", "a".repeat(63), "b".repeat(30), "c".repeat(32));
+    assert_eq!(longest.len(), 127);
+    let keys = [
+        "saves/quicksave.tar.zip".to_owned(),
+        "saves/a..b".to_owned(),
+        "saves/0-x_y.v2.ron".to_owned(),
+        format!("saves/{long_name}"),
+        "k1/k2/k3/k4/k5/k6/k7/deep.bin".to_owned(),
+        "console.zip".to_owned(),
+        "storage.txt".to_owned(),
+        "my/storage".to_owned(),
+        longest,
+    ];
+    commit(&storage, |txn| {
+        for name in &keys {
+            txn.write(&key(name), name.as_bytes());
+        }
+    });
+    for name in &keys {
+        assert_eq!(read_whole(&storage, name), name.as_bytes(), "{name}");
+        let key = key(name);
+        let entries = block_on(storage.list(&key.dir())).unwrap();
+        assert!(
+            entries.iter().any(|entry| entry.key == key),
+            "{name} is listed"
+        );
+    }
+    for invalid in [
+        "nul.zip",
+        "saves/con.tar.zip",
+        "saves/aux",
+        "storage",
+        "storage/lock",
+        "saves/Save 1.zip",
+        "saves/.hidden",
+        "saves/a.",
+        "../x",
+    ] {
+        assert!(Key::new(invalid).is_err(), "{invalid} is not a key");
+    }
+}
+
+fn file_dir_clashes(harness: &mut dyn Harness) {
+    let storage = open_ready(harness);
+    let assert_clash =
+        |result: Result<(), StorageError>, want_key: &str, want_at: &str| match result {
+            Err(StorageError::FileDirClash { key: at_key, at }) => {
+                assert_eq!((at_key.as_str(), at.as_str()), (want_key, want_at));
+            }
+            other => panic!("{want_key} against {want_at}: {other:?}"),
+        };
+    commit(&storage, |txn| {
+        txn.write(&key("x/y"), b"y".as_slice())
+            .write(&key("f"), b"f".as_slice());
+    });
+    assert_clash(
+        try_commit(&storage, |txn| {
+            txn.write(&key("ok"), b"ok".as_slice())
+                .write(&key("x"), b"x".as_slice());
+        }),
+        "x",
+        "x",
+    );
+    assert_eq!(
+        read(&storage, "ok"),
+        None,
+        "a refused commit commits nothing"
+    );
+    assert_clash(
+        try_commit(&storage, |txn| {
+            txn.delete(&key("x"));
+        }),
+        "x",
+        "x",
+    );
+    assert_clash(
+        try_commit(&storage, |txn| {
+            txn.write(&key("f/g/h"), b"h".as_slice());
+        }),
+        "f/g/h",
+        "f",
+    );
+    assert_clash(
+        try_commit(&storage, |txn| {
+            txn.delete(&key("f/g"));
+        }),
+        "f/g",
+        "f",
+    );
+    assert_clash(
+        try_commit(&storage, |txn| {
+            txn.write(&key("p"), b"p".as_slice())
+                .write(&key("p/q"), b"q".as_slice());
+        }),
+        "p/q",
+        "p",
+    );
+    assert_eq!(read(&storage, "p"), None);
+
+    // A directory stays when its last file goes.
+    commit(&storage, |txn| {
+        txn.delete(&key("x/y"));
+    });
+    assert!(listed(&storage, "x").is_empty());
+    assert!(listed(&storage, "").iter().all(|(name, _)| name != "x"));
+    assert_clash(
+        try_commit(&storage, |txn| {
+            txn.write(&key("x"), b"x".as_slice());
+        }),
+        "x",
+        "x",
+    );
+    commit(&storage, |txn| {
+        txn.write(&key("x/z"), b"z".as_slice());
+    });
+    assert_eq!(
+        contents_of(&storage, &["", "x"]),
+        expected(&[("f", "f"), ("x/z", "z")]),
+        "the store works after refused commits"
+    );
 }
 
 fn sync_state(harness: &mut dyn Harness) {
     let storage = harness.open(FaultSwitch::default());
     // Operations called before `ready` wait for it.
     commit(&storage, |txn| {
-        txn.write(&key("a"), &META, b"early".as_slice());
+        txn.write(&key("a"), b"early".as_slice());
     });
     block_on(storage.ready()).expect("ready");
     block_on(storage.ready()).expect("ready resolves again");
@@ -382,24 +627,26 @@ fn survives_restart(harness: &mut dyn Harness) {
     }
     let storage = open_ready(harness);
     commit(&storage, |txn| {
-        txn.write(&key("a"), &META, b"kept".as_slice());
+        txn.write(&key("a"), b"kept".as_slice())
+            .write(&key("saves/s.zip"), b"save".as_slice());
     });
     drop(storage);
     let storage = open_ready(harness);
-    assert_eq!(contents(&storage), expected(&[("a", &[(&META, "kept")])]));
+    assert_eq!(
+        contents_of(&storage, &["", "saves"]),
+        expected(&[("a", "kept"), ("saves/s.zip", "save")])
+    );
 }
 
-/// A writer commits both blobs of a record with the same counter while readers read both, and
-/// list across two records written in one commit.
+/// A writer commits a file whose bytes are all one counter, and two files whose sizes are the
+/// counter, while a reader reads the one and lists the two.
 fn readers_see_whole_commits(harness: &mut dyn Harness) {
     let storage = open_ready(harness);
-    let write = |n: u32| {
-        let bytes = n.to_le_bytes().to_vec();
+    let write = |n: u8| {
         commit(&storage, |txn| {
-            txn.write(&key("r"), &META, bytes.clone())
-                .write(&key("r"), &STATE, bytes.clone())
-                .write(&key("pair/1"), &META, bytes.clone())
-                .write(&key("pair/2"), &META, bytes.clone());
+            txn.write(&key("r"), vec![n; 4096])
+                .write(&key("pair/1"), vec![n; usize::from(n) + 1])
+                .write(&key("pair/2"), vec![n; usize::from(n) + 1]);
         });
     };
     write(0);
@@ -411,18 +658,12 @@ fn readers_see_whole_commits(harness: &mut dyn Harness) {
             scope.spawn(move || {
                 let mut reads = 0;
                 while !done.load(Ordering::Relaxed) || reads == 0 {
-                    let record = block_on(storage.read_record(&key("r"), &[META, STATE]))
-                        .unwrap()
-                        .unwrap();
-                    assert_eq!(record.get(&META), record.get(&STATE), "a torn record");
-                    let pair: Vec<_> =
-                        block_on(storage.list(&KeyPrefix::new("pair").unwrap(), Some(&META)))
-                            .unwrap()
-                            .into_iter()
-                            .map(|entry| entry.blob)
-                            .collect();
-                    assert_eq!(pair.len(), 2, "a record missing mid-commit");
-                    assert_eq!(pair[0], pair[1], "a listing across commits");
+                    let file = read_whole(&storage, "r");
+                    assert_eq!(file.len(), 4096, "a torn file");
+                    assert!(file.iter().all(|&byte| byte == file[0]), "a torn file");
+                    let pair = listed(&storage, "pair");
+                    assert_eq!(pair.len(), 2, "a file missing mid-commit");
+                    assert_eq!(pair[0].1, pair[1].1, "a listing across commits");
                     reads += 1;
                 }
             })
@@ -435,9 +676,40 @@ fn readers_see_whole_commits(harness: &mut dyn Harness) {
     });
 }
 
-/// Seeds three records, then stops a commit that changes all of them and adds a fourth at every
-/// occurrence of every fault point, and checks that recovery gives the whole old or the whole new
-/// state.
+/// The directories the fault checks' files are in.
+const FAULT_DIRS: &[&str] = &["", "s", "d"];
+
+/// The files the fault checks start from.
+fn seed(storage: &UserStorage) {
+    commit(storage, |txn| {
+        txn.write(&key("a"), b"a1".as_slice())
+            .write(&key("s/b"), b"b1".as_slice())
+            .write(&key("c"), b"c1".as_slice());
+    });
+}
+
+fn old_state() -> Contents {
+    expected(&[("a", "a1"), ("c", "c1"), ("s/b", "b1")])
+}
+
+fn new_state() -> Contents {
+    expected(&[("a", "a2"), ("d/e", "e2"), ("f", "f2")])
+}
+
+/// The commit the fault checks stop: replaces `a`, deletes `s/b` and `c`, adds `d/e` in a new
+/// directory and `f`.
+fn the_commit(storage: &UserStorage) -> crate::Transaction {
+    let mut txn = storage.begin();
+    txn.write(&key("a"), b"a2".as_slice())
+        .delete(&key("s/b"))
+        .delete(&key("c"))
+        .write(&key("d/e"), b"e2".as_slice())
+        .write(&key("f"), b"f2".as_slice());
+    txn
+}
+
+/// Seeds, then stops [`the_commit`] at every occurrence of every fault point, and checks that
+/// recovery gives the whole old or the whole new state.
 fn interrupted_commits(harness: &mut dyn Harness) {
     let old = old_state();
     let new = new_state();
@@ -446,8 +718,8 @@ fn interrupted_commits(harness: &mut dyn Harness) {
             harness.persistent() || !point.is_committed(),
             "a backend that is not persistent cannot recover from {point}"
         );
-        // Each point occurs at most once per record of the commit.
-        for occurrence in 0..4 {
+        // Each point occurs at most once per file of the commit.
+        for occurrence in 0..5 {
             harness.reset();
             let faults = FaultSwitch::default();
             let storage = harness.open(faults.clone());
@@ -459,7 +731,11 @@ fn interrupted_commits(harness: &mut dyn Harness) {
             faults.disarm();
             match result {
                 Ok(()) => {
-                    assert_eq!(contents(&storage), new, "{point} #{occurrence} not reached");
+                    assert_eq!(
+                        contents_of(&storage, FAULT_DIRS),
+                        new,
+                        "{point} #{occurrence} not reached"
+                    );
                     break;
                 }
                 Err(StorageError::Fault(stopped)) => assert_eq!(stopped, point),
@@ -476,13 +752,17 @@ fn interrupted_commits(harness: &mut dyn Harness) {
                 panic!("{point} #{occurrence}: the store does not recover: {err}")
             });
             let want = if point.is_committed() { &new } else { &old };
-            assert_eq!(&contents(&storage), want, "after {point} #{occurrence}");
+            assert_eq!(
+                &contents_of(&storage, FAULT_DIRS),
+                want,
+                "after {point} #{occurrence}"
+            );
 
             commit(&storage, |txn| {
-                txn.write(&key("e"), &META, b"after".as_slice());
+                txn.write(&key("e"), b"after".as_slice());
             });
             assert_eq!(
-                block_on(storage.read(&key("e"), &META)).unwrap(),
+                read(&storage, "e"),
                 Some(b"after".to_vec()),
                 "the store works after recovering from {point} #{occurrence}"
             );
@@ -490,56 +770,15 @@ fn interrupted_commits(harness: &mut dyn Harness) {
                 drop(storage);
                 let storage = open_ready(harness);
                 let mut want = want.clone();
-                want.insert(
-                    "e".to_owned(),
-                    BTreeMap::from([("meta".to_owned(), b"after".to_vec())]),
-                );
+                want.insert("e".to_owned(), b"after".to_vec());
                 assert_eq!(
-                    contents(&storage),
+                    contents_of(&storage, FAULT_DIRS),
                     want,
                     "stable across another restart after {point} #{occurrence}"
                 );
             }
         }
     }
-}
-
-type Contents = BTreeMap<String, BTreeMap<String, Vec<u8>>>;
-
-/// The records the fault checks start from.
-fn seed(storage: &UserStorage) {
-    commit(storage, |txn| {
-        txn.write(&key("a"), &META, b"a1".as_slice())
-            .write(&key("a"), &STATE, b"s1".as_slice())
-            .write(&key("b"), &META, b"b1".as_slice())
-            .write(&key("c"), &META, b"c1".as_slice());
-    });
-}
-
-fn old_state() -> Contents {
-    expected(&[
-        ("a", &[(&META, "a1"), (&STATE, "s1")]),
-        ("b", &[(&META, "b1")]),
-        ("c", &[(&META, "c1")]),
-    ])
-}
-
-fn new_state() -> Contents {
-    expected(&[
-        ("a", &[(&META, "a2"), (&STATE, "s1")]),
-        ("d", &[(&META, "d2")]),
-    ])
-}
-
-/// The commit the fault checks stop: replaces `a` keeping a blob, removes `b`, removes `c` by
-/// deleting its only blob, adds `d`.
-fn the_commit(storage: &UserStorage) -> crate::Transaction {
-    let mut txn = storage.begin();
-    txn.write(&key("a"), &META, b"a2".as_slice())
-        .delete(&key("b"))
-        .delete_blob(&key("c"), &META)
-        .write(&key("d"), &META, b"d2".as_slice());
-    txn
 }
 
 /// Fires commits without awaiting them, then awaits them in reverse: the order of the calls
@@ -549,8 +788,8 @@ fn commits_apply_in_call_order(harness: &mut dyn Harness) {
     let commits: Vec<_> = (0..20u32)
         .map(|n| {
             let mut txn = storage.begin();
-            txn.write(&key("order"), &META, n.to_le_bytes().to_vec())
-                .write(&key(&format!("seq/{n}")), &META, n.to_le_bytes().to_vec());
+            txn.write(&key("order"), n.to_le_bytes().to_vec())
+                .write(&key(&format!("seq/{n}")), n.to_le_bytes().to_vec());
             txn.commit()
         })
         .collect();
@@ -558,12 +797,11 @@ fn commits_apply_in_call_order(harness: &mut dyn Harness) {
         block_on(commit).expect("commit");
     }
     assert_eq!(
-        block_on(storage.read(&key("order"), &META)).unwrap(),
+        read(&storage, "order"),
         Some(19u32.to_le_bytes().to_vec()),
         "the last call applies last"
     );
-    let seq = block_on(storage.list(&KeyPrefix::new("seq").unwrap(), None)).unwrap();
-    assert_eq!(seq.len(), 20);
+    assert_eq!(listed(&storage, "seq").len(), 20);
 }
 
 /// "Save and quit": commits whose futures are dropped at once still land, and `idle` waits for
@@ -572,22 +810,19 @@ fn dropped_commit_still_lands(harness: &mut dyn Harness) {
     let storage = open_ready(harness);
     for n in 0..5u8 {
         let mut txn = storage.begin();
-        txn.write(&key("quit"), &META, vec![n]);
+        txn.write(&key("quit"), vec![n]);
         drop(txn.commit());
     }
     block_on(storage.idle());
-    assert_eq!(
-        block_on(storage.read(&key("quit"), &META)).unwrap(),
-        Some(vec![4])
-    );
+    assert_eq!(read(&storage, "quit"), Some(vec![4]));
     if harness.persistent() {
         let mut txn = storage.begin();
-        txn.write(&key("quit"), &META, vec![5]);
+        txn.write(&key("quit"), vec![5]);
         drop(txn.commit());
         drop(storage);
         let storage = open_ready(harness);
         assert_eq!(
-            block_on(storage.read(&key("quit"), &META)).unwrap(),
+            read(&storage, "quit"),
             Some(vec![5]),
             "dropping the last handle finishes the commits it was given"
         );
@@ -634,8 +869,8 @@ fn interrupted_recoveries(harness: &mut dyn Harness) {
         .filter(|point| {
             matches!(
                 point,
-                FaultPoint::OldMovedAside
-                    | FaultPoint::NewMovedIn
+                FaultPoint::Replaced
+                    | FaultPoint::Removed
                     | FaultPoint::Applied
                     | FaultPoint::JournalRemoved
             )
@@ -643,12 +878,12 @@ fn interrupted_recoveries(harness: &mut dyn Harness) {
         .collect();
     let new = new_state();
     for &first in &commit_points {
-        for first_occurrence in 0..4 {
+        for first_occurrence in 0..5 {
             if !crash_commit(harness, first, first_occurrence) {
                 break;
             }
             for &second in &recovery_points {
-                for second_occurrence in 0..4 {
+                for second_occurrence in 0..5 {
                     assert!(crash_commit(harness, first, first_occurrence));
                     let faults = FaultSwitch::default();
                     faults.arm(second, second_occurrence);
@@ -660,7 +895,7 @@ fn interrupted_recoveries(harness: &mut dyn Harness) {
                     drop(storage);
                     let storage = open_ready(harness);
                     assert_eq!(
-                        contents(&storage),
+                        contents_of(&storage, FAULT_DIRS),
                         new,
                         "after {first} #{first_occurrence}, then {second} #{second_occurrence} \
                          in recovery"
@@ -700,21 +935,27 @@ fn io_errors_in_commits(harness: &mut dyn Harness) {
             );
             &old
         };
-        assert_eq!(&contents(&storage), want, "after an io error at {point}");
+        assert_eq!(
+            &contents_of(&storage, FAULT_DIRS),
+            want,
+            "after an io error at {point}"
+        );
 
         commit(&storage, |txn| {
-            txn.write(&key("a"), &META, b"a3".as_slice());
+            txn.write(&key("a"), b"a3".as_slice());
         });
         let mut want = want.clone();
-        want.get_mut("a")
-            .expect("both states have a")
-            .insert("meta".to_owned(), b"a3".to_vec());
-        assert_eq!(contents(&storage), want, "the next commit after {point}");
+        want.insert("a".to_owned(), b"a3".to_vec());
+        assert_eq!(
+            contents_of(&storage, FAULT_DIRS),
+            want,
+            "the next commit after {point}"
+        );
         if harness.persistent() {
             drop(storage);
             let storage = open_ready(harness);
             assert_eq!(
-                contents(&storage),
+                contents_of(&storage, FAULT_DIRS),
                 want,
                 "after a restart, io error at {point}"
             );

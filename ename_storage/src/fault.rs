@@ -8,22 +8,21 @@ use std::{
 
 /// A point in a commit. A backend implements the points that exist in its commit and lists them
 /// for the conformance suite; the names follow the filesystem backend's sequence, the one that
-/// implements them all. Recovery passes the points from [`FaultPoint::OldMovedAside`] on again
-/// as it applies a journal.
+/// implements them all. Recovery passes the points from [`FaultPoint::Replaced`] on again as it
+/// applies a journal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FaultPoint {
-    /// The new records are prepared and durable; nothing is committed.
+    /// The new files are prepared and durable; nothing is committed.
     Staged,
     /// The journal is written under its temporary name, not yet renamed into place.
     JournalWritten,
     /// The commit point has passed: the journal is in place, nothing is applied.
     Committed,
-    /// One record's old version has been moved aside. Once per replaced or removed record that
-    /// existed.
-    OldMovedAside,
-    /// One record's new version has been moved in. Once per replaced record.
-    NewMovedIn,
-    /// Every record is applied; the journal is still in place.
+    /// One written file has been moved into place. Once per written file.
+    Replaced,
+    /// One deleted file has been removed. Once per deleted file that existed.
+    Removed,
+    /// Every file is applied and flushed; the journal is still in place.
     Applied,
     /// The journal is removed; leftovers are not yet cleaned up.
     JournalRemoved,
@@ -34,8 +33,8 @@ impl FaultPoint {
         Self::Staged,
         Self::JournalWritten,
         Self::Committed,
-        Self::OldMovedAside,
-        Self::NewMovedIn,
+        Self::Replaced,
+        Self::Removed,
         Self::Applied,
         Self::JournalRemoved,
     ];
@@ -50,8 +49,8 @@ impl FaultPoint {
             Self::Staged => "staged",
             Self::JournalWritten => "journal_written",
             Self::Committed => "committed",
-            Self::OldMovedAside => "old_moved_aside",
-            Self::NewMovedIn => "new_moved_in",
+            Self::Replaced => "replaced",
+            Self::Removed => "removed",
             Self::Applied => "applied",
             Self::JournalRemoved => "journal_removed",
         }
@@ -149,14 +148,14 @@ mod tests {
     fn stops_at_the_armed_occurrence_once() {
         let faults = FaultSwitch::default();
         assert!(faults.check(FaultPoint::Staged).is_ok());
-        faults.arm(FaultPoint::NewMovedIn, 1);
+        faults.arm(FaultPoint::Replaced, 1);
         assert!(faults.check(FaultPoint::Staged).is_ok());
-        assert!(faults.check(FaultPoint::NewMovedIn).is_ok());
+        assert!(faults.check(FaultPoint::Replaced).is_ok());
         assert!(matches!(
-            faults.check(FaultPoint::NewMovedIn),
-            Err(StorageError::Fault(FaultPoint::NewMovedIn))
+            faults.check(FaultPoint::Replaced),
+            Err(StorageError::Fault(FaultPoint::Replaced))
         ));
-        assert!(faults.check(FaultPoint::NewMovedIn).is_ok());
+        assert!(faults.check(FaultPoint::Replaced).is_ok());
         assert!(!faults.is_armed());
     }
 

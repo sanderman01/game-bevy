@@ -1,8 +1,7 @@
 use super::*;
 use crate::UserStorage;
 use futures_lite::future::block_on;
-
-const META: BlobName = BlobName::from_static("meta");
+use std::collections::BTreeSet;
 
 fn key(key: &str) -> Key {
     Key::new(key).unwrap()
@@ -14,67 +13,232 @@ fn open(root: &Path) -> UserStorage {
     storage
 }
 
-fn write(storage: &UserStorage, key_name: &str, bytes: &[u8]) {
+fn write(storage: &UserStorage, name: &str, bytes: &[u8]) -> Result<(), StorageError> {
     let mut txn = storage.begin();
-    txn.write(&key(key_name), &META, bytes);
-    block_on(txn.commit()).unwrap();
+    txn.write(&key(name), bytes);
+    block_on(txn.commit())
+}
+
+fn read(storage: &UserStorage, name: &str) -> Result<Option<Vec<u8>>, StorageError> {
+    block_on(storage.read(&key(name), 1 << 20))
+}
+
+/// Every path under `root`, relative, with `/` between components.
+fn tree(root: &Path) -> BTreeSet<String> {
+    fn walk(root: &Path, dir: &Path, paths: &mut BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap();
+            let parts: Vec<_> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            paths.insert(parts.join("/"));
+            if path.is_dir() {
+                walk(root, &path, paths);
+            }
+        }
+    }
+    let mut paths = BTreeSet::new();
+    walk(root, root, &mut paths);
+    paths
+}
+
+fn set(paths: &[&str]) -> BTreeSet<String> {
+    paths.iter().map(|path| (*path).to_owned()).collect()
+}
+
+/// Makes writing `file` fail from outside until dropped: on Unix its directory is read-only, on
+/// Windows the file is held open without `FILE_SHARE_DELETE`. `None` where that does not block
+/// (running as root).
+struct Blocker {
+    #[cfg(unix)]
+    dir: PathBuf,
+    #[cfg(windows)]
+    _file: File,
+}
+
+impl Blocker {
+    #[cfg(unix)]
+    fn new(file: &Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = file.parent().unwrap().to_path_buf();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let blocker = Self { dir };
+        let probe = blocker.dir.join("probe");
+        if File::create(&probe).is_ok() {
+            fs::remove_file(probe).unwrap();
+            return None;
+        }
+        Some(blocker)
+    }
+
+    #[cfg(windows)]
+    fn new(file: &Path) -> Option<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(file)
+            .unwrap();
+        Some(Self { _file: file })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Blocker {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 #[test]
-fn records_are_flat_directories_of_blob_files() {
+fn files_are_at_their_keys_paths_and_nothing_else_is_made() {
     let root = tempfile::tempdir().unwrap();
     let storage = open(root.path());
-    write(&storage, "saves/s1/a", b"x");
-    let blob = root.path().join("records").join("saves.s1.a").join("meta");
-    assert_eq!(fs::read(blob).unwrap(), b"x");
-    assert!(!root.path().join("journal").exists());
+    let mut txn = storage.begin();
+    txn.write(&key("saves/save_001.zip"), b"zip".as_slice())
+        .write(&key("settings/input.toml"), b"toml".as_slice())
+        .write(&key("top.txt"), b"top".as_slice());
+    block_on(txn.commit()).unwrap();
     assert_eq!(
-        fs::read_dir(root.path().join("staging")).unwrap().count(),
-        0
+        fs::read(root.path().join("saves").join("save_001.zip")).unwrap(),
+        b"zip"
     );
-    assert_eq!(fs::read_dir(root.path().join("trash")).unwrap().count(), 0);
+    assert_eq!(
+        tree(root.path()),
+        set(&[
+            "saves",
+            "saves/save_001.zip",
+            "settings",
+            "settings/input.toml",
+            "storage",
+            "storage/lock",
+            "storage/staging",
+            "top.txt",
+        ])
+    );
+    let mut txn = storage.begin();
+    txn.delete(&key("saves/save_001.zip"))
+        .delete(&key("missing/file"));
+    block_on(txn.commit()).unwrap();
+    assert!(
+        !tree(root.path()).contains("saves/save_001.zip"),
+        "deleted, its directory kept"
+    );
+    assert!(tree(root.path()).contains("saves"));
+    assert!(!tree(root.path()).contains("missing"));
 }
 
 #[test]
 fn a_second_handle_is_locked_out_until_the_first_is_dropped() {
     let root = tempfile::tempdir().unwrap();
     let first = open(root.path());
-    write(&first, "a", b"1");
+    write(&first, "a", b"1").unwrap();
+    assert!(root.path().join("storage").join("lock").is_file());
     // The same directory by another spelling is the same store.
     let second = UserStorage::new(FsStorage::open(root.path().join(".")));
     let locked = block_on(second.ready()).unwrap_err();
     assert!(matches!(locked, StorageError::Locked(_)), "{locked}");
     assert!(locked.to_string().contains("this process"), "{locked}");
     assert_eq!(second.status(), SyncStatus::Unavailable);
-    assert!(block_on(second.list(&KeyPrefix::all(), None)).is_err());
+    assert!(block_on(second.list(&KeyDir::root())).is_err());
 
     // Once the first is gone, the second opens on its next call.
     drop(first);
-    assert_eq!(
-        block_on(second.read(&key("a"), &META)).unwrap(),
-        Some(b"1".to_vec())
-    );
+    assert_eq!(read(&second, "a").unwrap(), Some(b"1".to_vec()));
     assert_eq!(second.status(), SyncStatus::Synced);
 }
 
 #[test]
-fn a_directory_without_blobs_is_not_a_record() {
+fn foreign_files_and_directories_are_never_changed() {
     let root = tempfile::tempdir().unwrap();
+    let foreign = [
+        "load_order.toml",
+        "saves/steam_autocloud.vdf",
+        "other/dir/x",
+        "Saves Backup/save_001.zip",
+    ];
+    for path in foreign {
+        let path = root.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, path.to_string_lossy().as_bytes()).unwrap();
+    }
+    fs::create_dir_all(root.path().join("empty")).unwrap();
+    let before = tree(root.path());
+
     let storage = open(root.path());
-    fs::create_dir(root.path().join("records").join("empty")).unwrap();
-    assert!(
-        block_on(storage.list(&KeyPrefix::all(), Some(&META)))
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        block_on(storage.list(&KeyPrefix::all(), None))
-            .unwrap()
-            .is_empty()
-    );
+    write(&storage, "saves/save_001.zip", b"1").unwrap();
+    let mut txn = storage.begin();
+    txn.write(&key("saves/save_002.zip"), b"2".as_slice())
+        .delete(&key("saves/save_001.zip"))
+        .write(&key("other/new"), b"n".as_slice());
+    block_on(txn.commit()).unwrap();
+    drop(storage);
+    drop(open(root.path()));
+
+    let after = tree(root.path());
+    assert!(before.is_subset(&after), "{before:?} in {after:?}");
+    let added: BTreeSet<_> = after.difference(&before).cloned().collect();
     assert_eq!(
-        block_on(storage.read_record(&key("empty"), &[META])).unwrap(),
-        None
+        added,
+        set(&[
+            "other/new",
+            "saves/save_002.zip",
+            "storage",
+            "storage/lock",
+            "storage/staging",
+        ])
+    );
+    for path in foreign {
+        let path = root.path().join(path);
+        assert_eq!(fs::read(&path).unwrap(), path.to_string_lossy().as_bytes());
+    }
+}
+
+#[test]
+fn listing_skips_dotfiles_silently_and_warns_once_about_other_names() {
+    let root = tempfile::tempdir().unwrap();
+    let backend = FsStorage::open(root.path());
+    let storage = UserStorage::new(backend.clone());
+    block_on(storage.ready()).unwrap();
+    write(&storage, "saves/a.zip", b"a").unwrap();
+    let saves = root.path().join("saves");
+    let mut invalid = vec!["Desktop.ini", "Save 1.zip", "STRAY"];
+    // Windows opens the device instead.
+    if cfg!(not(windows)) {
+        invalid.push("nul.zip");
+    }
+    for name in invalid.iter().chain(&[".DS_Store"]) {
+        if *name != "STRAY" {
+            fs::write(saves.join(name), b"").unwrap();
+        }
+    }
+    fs::create_dir(saves.join("sub")).unwrap();
+    fs::write(root.path().join("STRAY"), b"").unwrap();
+
+    for _ in 0..2 {
+        let listing = block_on(storage.list(&KeyDir::new("saves").unwrap())).unwrap();
+        assert_eq!(listing.len(), 1);
+        assert_eq!(listing[0].key, key("saves/a.zip"));
+        let root_listing = block_on(storage.list(&KeyDir::root())).unwrap();
+        assert!(root_listing.is_empty(), "{root_listing:?}");
+    }
+    let warned = backend
+        .handle
+        .shared
+        .warned
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        warned,
+        set(&invalid),
+        "one warning per file, none for dotfiles, directories or the store's own"
     );
 }
 
@@ -85,72 +249,207 @@ fn a_dropped_commit_future_still_commits_before_the_store_closes() {
         let storage = open(root.path());
         for n in 0..5u8 {
             let mut txn = storage.begin();
-            txn.write(&key("a"), &META, vec![n]);
+            txn.write(&key("a"), vec![n]);
             drop(txn.commit());
         }
         // Dropping the last handle waits for the queued commits.
     }
     let storage = open(root.path());
-    assert_eq!(
-        block_on(storage.read(&key("a"), &META)).unwrap(),
-        Some(vec![4])
-    );
+    assert_eq!(read(&storage, "a").unwrap(), Some(vec![4]));
 }
 
-/// A commit whose journal flush or renames failed is committed but pending: it is applied again
+/// A commit whose journal flush or moves failed is committed but pending: it is applied again
 /// before the next read, and the next commit lands after it.
 #[test]
 fn a_commit_that_could_not_be_applied_is_applied_before_the_next_read() {
     let root = tempfile::tempdir().unwrap();
+    let journal = root.path().join("storage").join("journal");
     let faults = FaultSwitch::default();
     let storage = UserStorage::new(FsStorage::open_with_faults(root.path(), faults.clone()));
     block_on(storage.ready()).unwrap();
-    write(&storage, "a", b"1");
+    write(&storage, "a", b"1").unwrap();
 
     faults.arm_io_error(FaultPoint::Committed, 0);
-    write(&storage, "a", b"2");
+    write(&storage, "a", b"2").unwrap();
     assert!(!faults.is_armed());
     assert_eq!(storage.status(), SyncStatus::Syncing);
-    assert!(root.path().join("journal").exists(), "not applied yet");
-    assert_eq!(
-        block_on(storage.read(&key("a"), &META)).unwrap(),
-        Some(b"2".to_vec())
-    );
+    assert!(journal.exists(), "not applied yet");
+    assert_eq!(read(&storage, "a").unwrap(), Some(b"2".to_vec()));
     assert_eq!(storage.status(), SyncStatus::Synced);
-    assert!(!root.path().join("journal").exists());
+    assert!(!journal.exists());
 
-    // Failing half way through the renames: the next commit applies the rest first.
-    faults.arm_io_error(FaultPoint::NewMovedIn, 0);
-    write(&storage, "a", b"3");
-    write(&storage, "a", b"4");
-    assert_eq!(
-        block_on(storage.read(&key("a"), &META)).unwrap(),
-        Some(b"4".to_vec())
+    // Failing half way through the moves: the next commit applies the rest first.
+    faults.arm_io_error(FaultPoint::Replaced, 0);
+    write(&storage, "a", b"3").unwrap();
+    write(&storage, "a", b"4").unwrap();
+    assert_eq!(read(&storage, "a").unwrap(), Some(b"4".to_vec()));
+}
+
+/// A file something outside holds after the commit point keeps the commit pending: reads fail,
+/// naming the file, until it can be moved in.
+#[test]
+fn a_target_blocked_after_the_commit_point_stays_pending_with_a_named_error() {
+    let root = tempfile::tempdir().unwrap();
+    let faults = FaultSwitch::default();
+    let storage = UserStorage::new(FsStorage::open_with_faults(root.path(), faults.clone()));
+    block_on(storage.ready()).unwrap();
+    write(&storage, "saves/a.zip", b"1").unwrap();
+    let target = root.path().join("saves").join("a.zip");
+
+    // Stops the commit after its commit point, before it moves anything.
+    faults.arm_io_error(FaultPoint::Committed, 0);
+    write(&storage, "saves/a.zip", b"2").unwrap();
+    let Some(blocker) = Blocker::new(&target) else {
+        return;
+    };
+    let error = read(&storage, "saves/a.zip").unwrap_err();
+    assert!(
+        error.to_string().contains(&target.display().to_string()),
+        "names the file: {error}"
     );
+    assert_eq!(storage.status(), SyncStatus::Syncing);
+    assert!(read(&storage, "saves/a.zip").is_err(), "still pending");
+    drop(blocker);
+    assert_eq!(read(&storage, "saves/a.zip").unwrap(), Some(b"2".to_vec()));
+    assert_eq!(storage.status(), SyncStatus::Synced);
+}
+
+/// A target the OS says cannot be written is refused before the commit point, naming it, and
+/// nothing is committed.
+#[test]
+fn a_blocked_target_is_refused_before_the_commit_point() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = open(root.path());
+    write(&storage, "saves/a.zip", b"1").unwrap();
+    let target = root.path().join("saves").join("a.zip");
+    let Some(blocker) = Blocker::new(&target) else {
+        return;
+    };
+    let mut txn = storage.begin();
+    txn.write(&key("other.txt"), b"x".as_slice())
+        .write(&key("saves/a.zip"), b"2".as_slice());
+    let error = block_on(txn.commit()).unwrap_err();
+    assert!(matches!(error, StorageError::Io { .. }), "{error}");
+    let named = if cfg!(windows) {
+        target.display().to_string()
+    } else {
+        target.parent().unwrap().display().to_string()
+    };
+    assert!(error.to_string().contains(&named), "names {named}: {error}");
+    drop(blocker);
+    assert_eq!(read(&storage, "saves/a.zip").unwrap(), Some(b"1".to_vec()));
+    assert_eq!(read(&storage, "other.txt").unwrap(), None);
+    let store = root.path().join("storage");
+    assert!(!store.join("journal").exists());
+    assert_eq!(fs::read_dir(store.join("staging")).unwrap().count(), 0);
+    assert_eq!(storage.status(), SyncStatus::Synced);
+}
+
+/// On Windows a read-only file; on Unix a read-only directory, which is what stops a rename there.
+#[test]
+fn a_read_only_target_is_refused_before_the_commit_point() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = open(root.path());
+    write(&storage, "saves/a.zip", b"1").unwrap();
+    let target = root.path().join("saves").join("a.zip");
+    let read_only = if cfg!(windows) {
+        target.clone()
+    } else {
+        target.parent().unwrap().to_path_buf()
+    };
+    let original = fs::metadata(&read_only).unwrap().permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&read_only, permissions).unwrap();
+    let refused = write(&storage, "saves/a.zip", b"2");
+    fs::set_permissions(&read_only, original).unwrap();
+    // Root writes anyway on Unix.
+    if fs::read(&target).unwrap() == b"2" {
+        return;
+    }
+    assert!(
+        matches!(refused, Err(StorageError::Io { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(read(&storage, "saves/a.zip").unwrap(), Some(b"1".to_vec()));
+    assert!(!root.path().join("storage").join("journal").exists());
+}
+
+#[test]
+fn a_case_variant_on_disk_is_a_name_clash() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = open(root.path());
+    fs::create_dir(root.path().join("saves")).unwrap();
+    fs::write(root.path().join("saves").join("Save_001.zip"), b"theirs").unwrap();
+    for delete in [false, true] {
+        let mut txn = storage.begin();
+        if delete {
+            txn.delete(&key("saves/save_001.zip"));
+        } else {
+            txn.write(&key("saves/save_001.zip"), b"ours".as_slice());
+        }
+        match block_on(txn.commit()) {
+            Err(StorageError::NameClash {
+                key: clashing,
+                on_disk,
+            }) => {
+                assert_eq!(clashing, key("saves/save_001.zip"));
+                assert_eq!(on_disk, "saves/Save_001.zip");
+            }
+            other => panic!("delete {delete}: {other:?}"),
+        }
+    }
+    assert_eq!(
+        fs::read(root.path().join("saves").join("Save_001.zip")).unwrap(),
+        b"theirs"
+    );
+    assert_eq!(
+        tree(&root.path().join("saves")),
+        set(&["Save_001.zip"]),
+        "nothing written"
+    );
+}
+
+#[test]
+fn recovery_recreates_a_target_directory_removed_after_a_crash() {
+    let root = tempfile::tempdir().unwrap();
+    let faults = FaultSwitch::default();
+    {
+        let storage = UserStorage::new(FsStorage::open_with_faults(root.path(), faults.clone()));
+        block_on(storage.ready()).unwrap();
+        write(&storage, "saves/old.zip", b"old").unwrap();
+        faults.arm(FaultPoint::Committed, 0);
+        let mut txn = storage.begin();
+        txn.write(&key("saves/new.zip"), b"new".as_slice())
+            .delete(&key("saves/old.zip"));
+        assert!(matches!(
+            block_on(txn.commit()),
+            Err(StorageError::Fault(FaultPoint::Committed))
+        ));
+    }
+    fs::remove_dir_all(root.path().join("saves")).unwrap();
+    let storage = open(root.path());
+    assert_eq!(
+        read(&storage, "saves/new.zip").unwrap(),
+        Some(b"new".to_vec())
+    );
+    assert_eq!(read(&storage, "saves/old.zip").unwrap(), None);
 }
 
 #[test]
 fn uncommitted_staging_is_discarded_on_open() {
     let root = tempfile::tempdir().unwrap();
     drop(open(root.path()));
-    let staged = root.path().join("staging").join("0").join("0");
+    let store = root.path().join("storage");
+    let staged = store.join("staging").join("0");
     fs::create_dir_all(&staged).unwrap();
-    fs::write(staged.join("meta"), b"never committed").unwrap();
-    fs::write(root.path().join("journal.tmp"), b"half").unwrap();
-    fs::create_dir_all(root.path().join("trash").join("0-0")).unwrap();
+    fs::write(staged.join("0"), b"never committed").unwrap();
+    fs::write(store.join("journal.tmp"), b"half").unwrap();
 
     let storage = open(root.path());
-    assert!(
-        block_on(storage.list(&KeyPrefix::all(), None))
-            .unwrap()
-            .is_empty()
-    );
-    assert!(!root.path().join("journal.tmp").exists());
-    assert_eq!(
-        fs::read_dir(root.path().join("staging")).unwrap().count(),
-        0
-    );
-    assert_eq!(fs::read_dir(root.path().join("trash")).unwrap().count(), 0);
+    assert!(block_on(storage.list(&KeyDir::root())).unwrap().is_empty());
+    assert!(!store.join("journal.tmp").exists());
+    assert_eq!(fs::read_dir(store.join("staging")).unwrap().count(), 0);
 }
 
 #[test]
@@ -158,15 +457,13 @@ fn a_damaged_journal_leaves_the_store_untouched() {
     let root = tempfile::tempdir().unwrap();
     {
         let storage = open(root.path());
-        write(&storage, "a", b"1");
+        write(&storage, "a", b"1").unwrap();
     }
-    let staged = root.path().join("staging").join("0").join("0");
+    let store = root.path().join("storage");
+    let staged = store.join("staging").join("0");
     fs::create_dir_all(&staged).unwrap();
-    fs::write(
-        root.path().join("journal"),
-        b"ename_storage journal 1\ntxn 0\n",
-    )
-    .unwrap();
+    fs::write(staged.join("0"), b"staged").unwrap();
+    fs::write(store.join("journal"), b"ename_storage journal 2\ntxn 0\n").unwrap();
 
     let storage = UserStorage::new(FsStorage::open(root.path()));
     assert!(matches!(
@@ -174,43 +471,65 @@ fn a_damaged_journal_leaves_the_store_untouched() {
         Err(StorageError::Corrupt(_))
     ));
     assert_eq!(storage.status(), SyncStatus::Unavailable);
-    assert!(root.path().join("journal").exists());
-    assert!(staged.exists());
-    assert!(root.path().join("records").join("a").join("meta").exists());
+    assert!(store.join("journal").exists());
+    assert!(staged.join("0").exists());
+    assert_eq!(fs::read(root.path().join("a")).unwrap(), b"1");
 }
 
+/// A journal naming a path outside the keys is damaged: nothing is moved there.
 #[test]
-fn listing_skips_what_is_not_a_record() {
-    let root = tempfile::tempdir().unwrap();
-    let storage = open(root.path());
-    write(&storage, "a", b"1");
-    let records = root.path().join("records");
-    fs::create_dir(records.join("Not A Key")).unwrap();
-    fs::write(records.join("stray-file"), b"").unwrap();
-    fs::write(records.join("a").join(".DS_Store"), b"").unwrap();
-
-    let listing = block_on(storage.list(&KeyPrefix::all(), Some(&META))).unwrap();
-    assert_eq!(listing.len(), 1);
-    assert_eq!(listing[0].key, key("a"));
-
-    // A file that is not a blob is not carried into the record's next version.
-    write(&storage, "a", b"2");
-    assert!(!records.join("a").join(".DS_Store").exists());
-}
-
-#[test]
-fn unchanged_blobs_carry_over_to_the_new_version() {
-    let root = tempfile::tempdir().unwrap();
-    let storage = open(root.path());
-    let state = BlobName::from_static("state");
-    let mut txn = storage.begin();
-    txn.write(&key("a"), &META, b"m1".as_slice())
-        .write(&key("a"), &state, vec![7; 4096]);
-    block_on(txn.commit()).unwrap();
-    write(&storage, "a", b"m2");
-    let record = block_on(storage.read_record(&key("a"), &[META, state.clone()]))
-        .unwrap()
+fn a_journal_with_a_path_outside_the_keys_is_refused() {
+    let outer = tempfile::tempdir().unwrap();
+    let root = outer.path().join("data");
+    drop(open(&root));
+    let store = root.join("storage");
+    let absolute = outer.path().join("absolute");
+    for target in [
+        "../escaped".to_owned(),
+        absolute.display().to_string(),
+        "storage/lock".to_owned(),
+    ] {
+        let staged = store.join("staging").join("0");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("0"), b"staged").unwrap();
+        fs::write(
+            store.join("journal"),
+            format!("ename_storage journal 2\ntxn 0\nwrite 0 {target}\nend\n"),
+        )
         .unwrap();
-    assert_eq!(record.get(&META), Some(b"m2".as_slice()));
-    assert_eq!(record.get(&state), Some(vec![7; 4096].as_slice()));
+        let storage = UserStorage::new(FsStorage::open(&root));
+        assert!(
+            matches!(block_on(storage.ready()), Err(StorageError::Corrupt(_))),
+            "{target}"
+        );
+        drop(storage);
+        assert!(staged.join("0").exists(), "{target}");
+        fs::remove_file(store.join("journal")).unwrap();
+    }
+    assert_eq!(tree(outer.path()), {
+        let mut want = tree(&root)
+            .into_iter()
+            .map(|path| format!("data/{path}"))
+            .collect::<BTreeSet<_>>();
+        want.insert("data".to_owned());
+        want
+    });
+}
+
+#[test]
+fn a_file_that_holds_more_than_the_cap_is_never_read_whole() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = open(root.path());
+    write(&storage, "big.bin", &[0; 1000]).unwrap();
+    match block_on(storage.read(&key("big.bin"), 10)) {
+        Err(StorageError::TooLarge { size, max, .. }) => assert_eq!((size, max), (1000, 10)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        block_on(storage.read_with(&key("big.bin"), |file| {
+            file.seek(std::io::SeekFrom::End(0)).unwrap()
+        }))
+        .unwrap(),
+        Some(1000)
+    );
 }

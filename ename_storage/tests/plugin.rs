@@ -2,12 +2,8 @@
 //! futures from a system.
 
 use bevy::{app::TaskPoolPlugin, prelude::*};
-use ename_storage::{
-    BlobName, Key, MemoryStorage, StoragePlugin, StorageTask, SyncStatus, UserStorage,
-};
+use ename_storage::{Key, MemoryStorage, StoragePlugin, StorageTask, SyncStatus, UserStorage};
 use std::time::{Duration, Instant};
-
-const META: BlobName = BlobName::from_static("meta");
 
 fn app(plugin: StoragePlugin) -> App {
     let mut app = App::new();
@@ -37,11 +33,11 @@ fn installs_the_given_backend() {
     let storage = app.world().resource::<UserStorage>().clone();
     assert_eq!(storage.status(), SyncStatus::Volatile);
 
-    let key = Key::new("difficulty/custom").unwrap();
+    let key = Key::new("difficulty/custom.ron").unwrap();
     let mut txn = storage.begin();
-    txn.write(&key, &META, b"preset".as_slice());
+    txn.write(&key, b"preset".as_slice());
     finish(&mut app, StorageTask::spawn(txn.commit())).unwrap();
-    let read = finish(&mut app, StorageTask::spawn(storage.read(&key, &META)));
+    let read = finish(&mut app, StorageTask::spawn(storage.read(&key, 1024)));
     assert_eq!(read.unwrap(), Some(b"preset".to_vec()));
 }
 
@@ -59,9 +55,9 @@ fn local_with_a_persistent_directory_is_the_filesystem() {
     let storage = app.world().resource::<UserStorage>().clone();
     finish(&mut app, StorageTask::spawn(storage.ready())).unwrap();
     assert_eq!(storage.status(), SyncStatus::Synced);
-    // The persistent data directory is the store's root.
-    for name in ["lock", "records", "staging", "trash"] {
-        assert!(root.path().join(name).exists(), "{name}");
+    // The persistent data directory is the store's root, with its own files in `storage/`.
+    for name in ["lock", "staging"] {
+        assert!(root.path().join("storage").join(name).exists(), "{name}");
     }
 }
 
@@ -70,18 +66,14 @@ fn exiting_waits_for_commits_nobody_awaited() {
     let root = tempfile::tempdir().unwrap();
     let mut app = app(StoragePlugin::local(Some(root.path())));
     let storage = app.world().resource::<UserStorage>().clone();
-    let key = Key::new("saves/s/quit").unwrap();
+    let key = Key::new("saves/quit.zip").unwrap();
     for n in 0..10u8 {
         let mut txn = storage.begin();
-        txn.write(&key, &META, vec![n]);
+        txn.write(&key, vec![n]);
         drop(txn.commit());
     }
     app.world_mut().write_message(AppExit::Success);
     app.update();
-    let blob = root
-        .path()
-        .join("records")
-        .join("saves.s.quit")
-        .join("meta");
-    assert_eq!(std::fs::read(blob).unwrap(), [9]);
+    let file = root.path().join("saves").join("quit.zip");
+    assert_eq!(std::fs::read(file).unwrap(), [9]);
 }
