@@ -17,7 +17,7 @@ acting on it.
   descriptors, readiness, and unknown-field warnings.
 - [Asset archives](assets-archives.md). Reading `.zip` and `.tar` files as directories of the
   asset tree.
-- [User storage](user-storage.md). Records, keys and transactions for saves and other player
+- [User storage](user-storage.md). Files, keys and transactions for saves and other player
   data, pluggable backends, the filesystem backend's journal, and the backend conformance suite.
 - [Save sections](save-sections.md). Named, versioned sections of saved state, each owned by one
   system: capture, check before applying, migrations, and sections kept for a later write.

@@ -3,28 +3,34 @@
 Part of the [design record](design.md). The crate is `ename_storage`; where it sits is in
 [crate layout](design/crate-layout.md).
 
-Saves, custom presets and anything else a player creates go through user storage. No game code
-reads or writes user files directly. A consumer holds `UserStorage`, a handle to the one backend
-the app installed, and never sees which backend that is.
+Saves, custom presets, settings and anything else a player's game writes go through user storage.
+No game code reads or writes user files directly. A consumer holds `UserStorage`, a handle to the
+one backend the app installed, and never sees which backend that is.
 
-## Records and keys
+## Files and keys
 
-A record is a small set of named blobs (`meta`, `thumbnail`, `state`), addressed by a logical
-key such as `saves/<session>/<save>` or `difficulty/<name>`. Keys are not paths; only the
-filesystem backend maps them to files. The grammar is chosen so every backend can store any key:
+A key is a file's relative path, such as `saves/save_001.zip` or `settings/input.toml`, and its
+value is the file's bytes. What a file holds is the caller's business: the store reads and writes
+files reliably and does nothing else. The grammar is chosen so every backend can store any key:
 
 | | Rule |
 | --- | --- |
 | Segment | 1 to 64 bytes of `a`-`z`, `0`-`9`, `-`, `_`; starts with a letter or digit |
+| File name | the last segment, which may also hold `.` (`quicksave.tar.zip`) but does not end with one |
 | Key | 1 to 8 segments joined by `/`, at most 128 bytes |
-| Key prefix | 0 to 8 whole segments; `saves` matches `saves/a/1`, never `saves-old/1` |
-| Blob name | one segment of at most 32 bytes |
-| Never | uppercase, `.`, spaces, non-ASCII, a Windows device name (`con`, `nul`, `com1`, ...) |
+| Directory (`KeyDir`) | 0 to 7 segments without `.`; the empty one is the root |
+| Never | uppercase, spaces, non-ASCII, a leading `.`, `..`, a first segment `storage` |
+| Device names | no segment, nor the part of a file name before its first `.`, is a Windows device name (`con`, `nul.zip`, `com1.tar.zip`) |
 
-Lowercase only, so two keys never differ only by case on a case-insensitive filesystem. No `.`,
-so `.` and `..` cannot occur and Windows never strips a trailing dot. A UUID is a valid segment.
-A name the player types belongs in a blob, not in the key. Keys sort by segments.
+Lowercase only, so two keys never differ only by case on a case-insensitive filesystem. No
+segment starts with `.`, so `.` and `..` cannot occur; a file name never ends with one, which
+Windows would strip. `storage` is the filesystem backend's own directory. A name the player types
+belongs inside a file, not in the key. Keys sort by segments.
 
+A path is never a file and a directory at once. A commit fails with `FileDirClash`, changing
+nothing, when a target is a directory, when a parent of a target is a file, or when it names both
+`a` and `a/b`. A directory made for a file stays when its files are deleted, so a key whose path
+once held files cannot become a file.
 
 ## Operations
 
@@ -32,19 +38,27 @@ Every operation returns a `'static` future: it works on wasm and never blocks a 
 
 | Call | Does |
 | --- | --- |
-| `list(prefix, Some(blob))` | Keys under the prefix in order, each with that blob |
-| `read(key, blob)` | One blob, or `None` |
-| `read_record(key, blobs)` | Several blobs of one record, all from the same commit |
-| `begin()` | A `Transaction`: `write`, `delete_blob`, `delete` (whole record), then `commit` |
+| `list(dir)` | The files directly in `dir`, in order, each with its size; no subdirectories, no contents |
+| `read(key, max_bytes)` | The file's bytes, `None` when absent, `TooLarge` when larger than `max_bytes` |
+| `read_with(key, f)` | Runs `f` on the open file (`Read + Seek`) and returns what it returns, or `None` when absent |
+| `begin()` | A `Transaction`: `write(key, bytes)`, `delete(key)`, then `commit` |
 | `ready()` | Resolves once the backend has done what it can to be in sync |
 | `status()` | `Syncing`, `Synced`, `Offline`, `Conflict`, `Volatile` or `Unavailable` |
 | `idle()` | Resolves once every commit called before it has finished |
 
-A save list is one `list` call with `meta`.
+`list` is also the existence check, and the caller filters by extension. `list` of the root
+lists the files there, never the store's own.
 
-A transaction holds its changes until `commit`, which applies all of them or none, across
-records. Later calls win for the same blob; `delete` then `write` starts the record afresh. A
-record with no blobs left is removed. Dropping an uncommitted transaction discards it.
+`read` never reads past `max_bytes`: it reads through a cap of one byte more, so a file that grows
+after its size was checked is caught too. Each caller names its own cap.
+
+`read_with` is for a caller that needs part of a file, such as an archive's index at its end: it
+opens the file once and hands `f` a reader over it, so every byte `f` reads is from one version,
+even when a commit is called while `f` runs. `f` should be quick: a commit may wait for it.
+
+A transaction holds its changes until `commit`, which applies all of them or none, across files.
+Later calls win for the same key. A delete of a file that is not there is fine. Dropping an
+uncommitted transaction discards it.
 
 Commits apply in the order `commit` was called. A commit starts when `commit` is called and runs
 whatever happens to its future, which only reports the outcome; so dropping the future, or the
@@ -59,7 +73,7 @@ Every operation waits for `ready()`. A save list or "continue" waits on it expli
 In a Bevy app, poll a future from a system with `StorageTask`:
 
 ```rust
-let mut task = StorageTask::spawn(storage.list(&saves, Some(&META)));
+let mut task = StorageTask::spawn(storage.list(&saves));
 // each frame:
 if let Some(result) = task.poll() { /* ... */ }
 ```
@@ -73,7 +87,10 @@ browser), so game code never branches. A target installs another backend with
 
 A backend implements the object-safe `StorageBackend` trait in its own crate. Platform context,
 such as the signed-in Steam or console user, is the backend's: the app constructs it with that
-context, and no call or key carries a user.
+context, and no call or key carries a user. `read_with` takes a boxed reader returning
+`Box<dyn Any + Send>`, which keeps the trait object-safe; `UserStorage::read_with` is the typed
+form callers use. A backend that fetches files, such as a cloud or browser one, can fetch the
+file and hand the reader a `Cursor` over it, as the in-memory backend does.
 
 The trait is `Send + Sync` on wasm too, because the handle is a Bevy resource. A browser backend
 keeps its JS handles, which are `!Send`, in a `thread_local!` on the one thread wasm has, and is
@@ -83,21 +100,25 @@ wasm.
 ## The filesystem backend
 
 ```
-<persistent data>/        `~/.local/share/<project>/` on Linux
-  lock                    held by the open store
-  records/<key>/<blob>    one directory per record, `/` in the key written as `.`
-  staging/<txn>/<i>/      new record versions being prepared
-  journal.tmp, journal    the transaction being committed
-  trash/<txn>-<i>/        old record versions on their way out
-  load_order.toml, ...    the app's other files, which the store ignores
+<persistent data>/            `~/.local/share/<project>/` on Linux
+  storage/lock                held by the open store
+  storage/journal(.tmp)       the transaction being committed
+  storage/staging/<txn>/<i>   new files being prepared
+  saves/save_001.zip          each file at its key's path
+  settings/input.toml
+  load_order.toml, ...        files the store was never asked to write, which it leaves alone
 ```
 
-The store's files share the directory with the app's own, so those six names are reserved.
+The store keeps its own files in `storage/` and touches only the files a transaction names:
+anything else under the root, such as `saves/steam_autocloud.vdf`, is never changed or deleted.
+Directories are never removed.
 
-Records are siblings, so no record nests in another and a record directory is replaced whole.
-Files that are not blobs (`.DS_Store`) are ignored, and a directory holding no blob is not a
-record. A blob is written once and never changed, so a record's unchanged blobs are hard-linked
-into its new version (copied where the filesystem has no hard links).
+A listing skips names starting with `.` (`.DS_Store`) silently, and warns once per file about any
+other name that is not a valid key (`Desktop.ini`, `Save 1.zip`), which it skips too.
+Subdirectories are not listed, and a listing never opens a file.
+
+Replacing a file is a rename, so the new file does not keep the old one's Unix mode, owner or
+extended attributes.
 
 One worker thread per store opens it and runs the commits, one at a time in call order. Reads and
 listings run on a blocking thread pool. Dropping the last handle waits for the queued commits,
@@ -107,46 +128,68 @@ then releases the store.
 
 Fault points (below) are in brackets.
 
-1. Stage: for each changed record, build the new version in `staging/<txn>/<i>`. Flush every
-   file and directory. *[staged]*
-2. Write `journal.tmp` (the records to replace or remove) and flush it. *[journal_written]*
-3. Rename it to `journal`: **the commit point**. Flush the root. *[committed]* If that flush
-   fails, stop here: the commit is pending.
-4. Under the write lock, so no reader in the process sees a record half swapped: for each
-   record, move the old directory to `trash/` *[old_moved_aside]*, then move the staged one in
-   *[new_moved_in]*. Release the lock.
-5. Flush `records/` and `trash/` *[applied]*. Remove `journal`, flush the root
-   *[journal_removed]*, then delete the trash and staging. Readers may see the new records
-   before this; the next commit waits for it.
+1. **Check** each target. It must be absent, or a regular file named exactly as its key: a file
+   whose name differs from the key only by case fails the commit with `NameClash`, on every OS,
+   so the same files work on a case-insensitive filesystem. It must pass the file and directory
+   rule, and be writable as far as the OS can tell beforehand: on Unix its directory is writable;
+   on Windows the file has no read-only attribute and opens with `DELETE` access, so nothing
+   outside holds it without `FILE_SHARE_DELETE`. A failed check fails the commit, naming the
+   file; nothing is committed.
+2. **Stage** each written file as `storage/staging/<txn>/<i>`. Flush the files and the staging
+   directory. *[staged]*
+3. **Write** `storage/journal.tmp`: each staged file with its target, and each target to delete.
+   Flush it. *[journal_written]*
+4. **Rename** it to `storage/journal`: **the commit point**. Flush `storage/`. *[committed]* If
+   that flush fails, stop here: the commit is pending.
+5. **Apply**, under the write lock, so no reader in the process sees a commit half applied:
+   create each target's missing parent directories, rename each staged file over its target
+   *[replaced]*, and delete each removed target *[removed]*.
+6. **Finish**: flush every directory from each target's up to the root, which covers each
+   directory step 5 made and its parent, and the staging directory *[applied]*. Remove the
+   journal, flush `storage/` *[journal_removed]*, then remove the staging directory. Readers may
+   see the new files before this; the next commit waits for it.
 
-A record directory is never renamed onto an existing one, which Windows refuses; between the two
-renames in step 4 the record is absent on disk, which the write lock hides here and the journal
-finishes after a crash.
+The journal's targets are relative paths, parsed as keys when the journal is read: one with `..`,
+an absolute part, or a path under `storage/` makes the journal unreadable.
 
-An error before step 3 removes the staging and commits nothing. An error from step 3's flush on
+An error before step 4 removes the staging and commits nothing. An error from step 4's flush on
 leaves the commit committed and pending: `commit` reports `Ok`, and the next read or commit runs
-recovery first. Until that recovery succeeds, reads fail rather than show the old state.
+recovery first. Until that recovery succeeds, reads fail rather than show the old state. Step 1
+makes this rare: it happens when something outside blocks a rename after the check and beyond
+the retries below, and then the error names the file.
+
+Windows relies only on `std::fs::rename` replacing an existing file atomically on NTFS.
 
 ### Recovery
 
 On open, and for a pending commit:
 
-1. Delete `journal.tmp` (never committed).
-2. If `journal` exists: flush the root, so the journal is durable before any record moves; then
-   steps 4 and 5 of the commit.
-3. Empty `staging/` and `trash/`.
+1. Delete `storage/journal.tmp` (never committed).
+2. If `storage/journal` exists: flush `storage/`, so the journal is durable before any file moves;
+   then steps 5 and 6 of the commit.
+3. Empty `storage/staging/`.
 
-Each step is safe to repeat: a staged directory that still exists has not been moved in, so the
-record beside it is the old version; one that is gone was moved in already. A crash during
-recovery is recovered the same way. A journal that does not parse (it ends with a marker, so a
-cut-off one never does) leaves the store untouched and `Unavailable`. The store is `Synced` once
-recovery has run.
+Each step is safe to repeat: a staged file still there has not been moved in, deleting a file
+that is gone succeeds, and creating a directory that exists succeeds. So a crash during recovery
+is recovered the same way, and a target directory removed by hand in between is made again. A
+journal that does not parse (it ends with a marker, so a cut-off one never does) leaves the store
+untouched and `Unavailable`. The store is `Synced` once recovery has run.
+
+### Readers and other programs
+
+In the process, readers are kept out of step 5 by the store's reader lock, and a file is replaced
+whole, so a read sees one version. `read_with` holds the reader lock while `f` runs, so a commit
+waits rather than replacing the file under it. On Windows, std opens files with
+`FILE_SHARE_DELETE`, so a reader's handle does not block a rename either.
+
+The lock keeps a second store off `storage/`, not other programs off the files. A file edited by
+hand while the game runs is overwritten by the game's next write of that file.
 
 ### The lock
 
-`lock` is held with the OS's file lock (`flock`, `LockFileEx`) for as long as the store is open,
-and a process-wide set of open roots (canonical paths) keeps a second handle in the same process
-off it even where `flock` is emulated per process (NFS). A second process or handle gets
+`storage/lock` is held with the OS's file lock (`flock`, `LockFileEx`) for as long as the store
+is open, and a process-wide set of open roots (canonical paths) keeps a second handle in the same
+process off it even where `flock` is emulated per process (NFS). A second process or handle gets
 `Locked`, and the message says which. The store is then `Unavailable`, and the next operation or
 `ready()` tries to open it again, so it works once the other one closes. The OS drops the lock
 when the process ends, however it ends, so a lock file left behind is never stale. A filesystem
@@ -163,30 +206,38 @@ depends on how the OS makes renames durable:
 | macOS | `F_FULLFSYNC`, flushing the drive cache | the same | the last commit is kept |
 | Windows | `FlushFileBuffers` | no flush exists | all or nothing; the last commit may be lost |
 
-On Linux and macOS no record moves until the journal's rename is flushed, so after a power cut
-either the journal is there and recovery finishes the commit, or none of its records moved.
+On Linux and macOS no file moves until the journal's rename is flushed, so after a power cut
+either the journal is there and recovery finishes the commit, or none of its files moved.
 
 Windows has no directory flush, so the journal's rename is not forced to disk. NTFS logs metadata
-changes in order, so if a record rename survived a power cut, the journal rename before it did
+changes in order, so if a file rename survived a power cut, the journal rename before it did
 too: all or nothing still holds, but the last commits may be lost.
 
 A virus scanner, the search indexer or a backup tool may briefly hold a file open, which makes
-renaming it or its directory fail; renames and removals retry for about a second on sharing and
-access errors. Long paths are fine: Rust passes long absolute paths to Windows as `\\?\` paths.
+renaming or removing it fail; renames, removals and step 1's `DELETE` check retry for about a
+second on sharing and access errors. Long paths are fine: Rust passes long absolute paths to
+Windows as `\\?\` paths.
+
+### An old layout
+
+Stores written before this layout kept `lock`, `journal`, `records/`, `staging/` and `trash/` at
+the root. Nothing reads, migrates or removes them; delete them by hand.
 
 ## The in-memory backend
 
-Records in a map behind one lock; its status is always `Volatile`, `ready()` resolves at once,
-and each commit is done when `commit` returns. Used where there is no persistent path, and in
-tests.
+Files in a map behind one lock, with the directories their writes made, so it keeps the file and
+directory rule as the filesystem does. Its status is always `Volatile`, `ready()` resolves at
+once, and each commit is done when `commit` returns. `read_with` hands the reader a `Cursor` over
+the file's current version. Used where there is no persistent path, and in tests.
 
 ## Conformance suite
 
-`ename_storage::conformance` checks any backend: reads, listing, transactions within and across
-records, sync state, survival of a restart, readers that never see a torn record, commits in
-call order, commits whose futures are dropped, and recovery. A backend's test implements
-`conformance::Harness` (open, reset, whether it is persistent, which fault points it has) and
-calls `run_all`.
+`ename_storage::conformance` checks any backend: reads, listings and sizes (the root included),
+transactions across files, `TooLarge`, `read_with` (seeks, partial reads, absent files, and a read
+never torn by a commit called while it runs), the key grammar, the file and directory rule, sync
+state, survival of a restart, readers that never see a torn file, commits in call order, commits
+whose futures are dropped, and recovery. A backend's test implements `conformance::Harness`
+(open, reset, whether it is persistent, which fault points it has) and calls `run_all`.
 
 A real crash cannot be tested, so a backend takes a `FaultSwitch` and calls `check(point)` as its
 commit, or its recovery, passes each `FaultPoint`. The suite:
