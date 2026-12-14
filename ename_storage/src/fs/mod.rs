@@ -383,14 +383,18 @@ impl Shared {
         if let Err(error) = committed.durable {
             return self.leave_pending(error);
         }
-        let applied = {
-            let _store = self.store.write_blocking();
-            journal::apply(&self.layout, &committed.journal, &self.faults)
-        };
+        {
+            let mut store = self.store.write_blocking();
+            if let Err(error) =
+                journal::apply(&self.layout, &committed.journal, false, &self.faults)
+            {
+                // Under the same guard, so no reader gets in to see the commit half applied.
+                return self.mark_pending(&mut store, error);
+            }
+        }
         // The flushes run outside the write lock, so readers do not wait for them; readers may
         // see the new files before they are durable. The next commit waits, being on this thread.
-        match applied.and_then(|()| journal::finish(&self.layout, &committed.journal, &self.faults))
-        {
+        match journal::finish(&self.layout, &committed.journal, &self.faults) {
             Ok(()) => Ok(()),
             Err(error) => self.leave_pending(error),
         }
@@ -400,11 +404,17 @@ impl Shared {
     /// applied again, from a flush of `storage/`, before the next read; the commit is committed, so
     /// it reports `Ok`.
     fn leave_pending(&self, error: StorageError) -> Result<(), StorageError> {
+        self.mark_pending(&mut self.store.write_blocking(), error)
+    }
+
+    /// [`Shared::leave_pending`] with the write lock already held.
+    fn mark_pending(&self, store: &mut Store, error: StorageError) -> Result<(), StorageError> {
         if matches!(error, StorageError::Fault(_)) {
-            return Err(self.die(error));
+            *store = self.dead(&error);
+            return Err(error);
         }
         tracing::warn!("user storage: committed, not yet applied; retrying on next use: {error}");
-        if let Store::Open { pending, .. } = &mut *self.store.write_blocking() {
+        if let Store::Open { pending, .. } = store {
             *pending = true;
         }
         self.set_status(SyncStatus::Syncing);

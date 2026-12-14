@@ -3,8 +3,7 @@
 //! each step is safe to repeat.
 
 use super::io::{
-    check_writable, err, is_absent, is_dir, remove_dir_all, remove_file, rename, sync_dir,
-    write_synced,
+    check_writable, err, is_dir, remove_dir_all, remove_file, rename, sync_dir, write_synced,
 };
 use crate::{Changes, FaultPoint, FaultSwitch, Key, KeyDir, RESERVED_SEGMENT, StorageError};
 use std::{
@@ -252,7 +251,7 @@ pub(super) fn recover(layout: &Layout, faults: &FaultSwitch) -> Result<(), Stora
                 journal.entries.len()
             );
             sync_dir(&layout.store())?;
-            apply(layout, &journal, faults)?;
+            apply(layout, &journal, true, faults)?;
             finish(layout, &journal, faults)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -306,8 +305,7 @@ pub(super) fn stage(
         return Ok(None);
     }
     let dir = layout.staged_txn(txn);
-    let staged =
-        stage_files(layout, txn, changes, &entries).and_then(|()| faults.check(FaultPoint::Staged));
+    let staged = stage_files(layout, txn, changes).and_then(|()| faults.check(FaultPoint::Staged));
     match staged {
         Ok(()) => {}
         Err(error @ StorageError::Fault(_)) => return Err(error),
@@ -340,10 +338,14 @@ pub(super) fn stage(
 /// directories that are directories, and writable as far as the OS can tell. A delete of a file
 /// that is not there is left out of the journal.
 fn check(layout: &Layout, changes: &Changes) -> Result<Vec<Entry>, StorageError> {
+    // Also here, for changes that reached the backend without a `Transaction`.
+    if let Some(clash) = changes.clash() {
+        return Err(clash);
+    }
     let mut names: HashMap<PathBuf, Vec<String>> = HashMap::new();
     let mut entries = Vec::new();
     for (index, (key, bytes)) in changes.iter().enumerate() {
-        let exists = check_target(layout, key, &mut names)?;
+        let exists = check_target(layout, key, bytes.is_some(), &mut names)?;
         match bytes {
             Some(_) => entries.push(Entry::Write {
                 index,
@@ -356,68 +358,75 @@ fn check(layout: &Layout, changes: &Changes) -> Result<Vec<Entry>, StorageError>
     Ok(entries)
 }
 
-/// Whether the target exists. `names` caches each directory's entries.
+/// Whether the target exists. Walks the key from the root, segment by segment: each must be
+/// named exactly on disk, never only up to case, and each directory a directory. `names` caches
+/// each directory's entries.
 fn check_target(
     layout: &Layout,
     key: &Key,
+    write: bool,
     names: &mut HashMap<PathBuf, Vec<String>>,
 ) -> Result<bool, StorageError> {
-    let clash = |at: &str| StorageError::FileDirClash {
-        key: key.clone(),
-        at: at.to_owned(),
-    };
-    // The nearest directory above the target that exists.
-    let mut existing = layout.root().to_path_buf();
-    for dir in key.ancestors() {
-        let path = layout.path(dir);
-        match fs::metadata(&path) {
-            Ok(meta) if meta.is_dir() => existing = path,
-            Ok(_) => return Err(clash(dir)),
-            Err(error) if is_absent(&error) => {
-                check_writable(&existing, None)?;
-                return Ok(false);
+    let target = layout.file(key);
+    let segments: Vec<&str> = key.segments().collect();
+    let mut parent = layout.root().to_path_buf();
+    let mut relative = String::new();
+    for (i, segment) in segments.iter().copied().enumerate() {
+        let on_disk = |name: &str| {
+            if relative.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{relative}/{name}")
             }
-            Err(error) => return Err(err("check", &path)(error)),
-        }
-    }
-
-    let file = layout.file(key);
-    if !names.contains_key(&existing) {
-        names.insert(existing.clone(), names_in(&existing)?);
-    }
-    let in_dir = &names[&existing];
-    let name = key.file_name();
-    if let Some(other) = in_dir
-        .iter()
-        .find(|other| *other != name && other.eq_ignore_ascii_case(name))
-    {
-        let dir = key.dir();
-        let on_disk = if dir.is_root() {
-            other.clone()
-        } else {
-            format!("{dir}/{other}")
         };
-        return Err(StorageError::NameClash {
+        if !names.contains_key(&parent) {
+            names.insert(parent.clone(), names_in(&parent)?);
+        }
+        let in_dir = &names[&parent];
+        if let Some(other) = in_dir
+            .iter()
+            .find(|other| *other != segment && other.eq_ignore_ascii_case(segment))
+        {
+            return Err(StorageError::NameClash {
+                key: key.clone(),
+                on_disk: on_disk(other),
+            });
+        }
+        if !in_dir.iter().any(|other| other == segment) {
+            // A delete of nothing needs nothing written.
+            if write {
+                check_writable(&parent, &target, false)?;
+            }
+            return Ok(false);
+        }
+        let path = parent.join(segment);
+        let here = on_disk(segment);
+        let meta = fs::metadata(&path).map_err(err("check", &path))?;
+        let clash = || StorageError::FileDirClash {
             key: key.clone(),
-            on_disk,
-        });
+            at: here.clone(),
+        };
+        if i + 1 < segments.len() {
+            if !meta.is_dir() {
+                return Err(clash());
+            }
+            parent = path;
+            relative = here;
+            continue;
+        }
+        if meta.is_dir() {
+            return Err(clash());
+        }
+        if !meta.is_file() {
+            return Err(err("replace", &path)(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a regular file",
+            )));
+        }
+        check_writable(&parent, &target, true)?;
+        return Ok(true);
     }
-    if !in_dir.iter().any(|other| other == name) {
-        check_writable(&existing, None)?;
-        return Ok(false);
-    }
-    let meta = fs::metadata(&file).map_err(err("check", &file))?;
-    if meta.is_dir() {
-        return Err(clash(key.as_str()));
-    }
-    if !meta.is_file() {
-        return Err(err("replace", &file)(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "not a regular file",
-        )));
-    }
-    check_writable(&existing, Some(&file))?;
-    Ok(true)
+    unreachable!("a key has at least one segment")
 }
 
 /// The names in a directory. Ones that are not UTF-8 never match a key, nor differ from one only
@@ -434,27 +443,14 @@ fn names_in(dir: &Path) -> Result<Vec<String>, StorageError> {
     Ok(names)
 }
 
-fn stage_files(
-    layout: &Layout,
-    txn: u64,
-    changes: &Changes,
-    entries: &[Entry],
-) -> Result<(), StorageError> {
+fn stage_files(layout: &Layout, txn: u64, changes: &Changes) -> Result<(), StorageError> {
     let dir = layout.staged_txn(txn);
     // A leftover from a run whose cleanup failed.
     remove_dir_all(&dir)?;
     fs::create_dir(&dir).map_err(err("create", &dir))?;
-    let written: BTreeSet<usize> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Write { index, .. } => Some(*index),
-            Entry::Delete { .. } => None,
-        })
-        .collect();
+    // Every write is in the journal, under its index in `changes`.
     for (index, (_, bytes)) in changes.iter().enumerate() {
-        if let Some(bytes) = bytes
-            && written.contains(&index)
-        {
+        if let Some(bytes) = bytes {
             write_synced(&layout.staged(txn, index), bytes)?;
         }
     }
@@ -477,12 +473,13 @@ fn discard(path: &Path) {
 /// deleted ones. The caller holds the write lock for this part alone, and [`finish`] makes it
 /// durable afterwards.
 ///
-/// Safe to repeat from the top after a stop anywhere: a staged file that is still there has not
-/// been moved in, a file already removed is not there to remove, and a directory already made is
-/// kept.
+/// Safe to repeat from the top after a stop anywhere (`redo`): a staged file that is not there
+/// any more has been moved in already, a file already removed is not there to remove, and a
+/// directory already made is kept. In a first run every staged file must be there.
 pub(super) fn apply(
     layout: &Layout,
     journal: &Journal,
+    redo: bool,
     faults: &FaultSwitch,
 ) -> Result<(), StorageError> {
     for entry in &journal.entries {
@@ -491,7 +488,13 @@ pub(super) fn apply(
             Entry::Write { index, .. } => {
                 let staged = layout.staged(journal.txn, *index);
                 if !fs::symlink_metadata(&staged).is_ok_and(|meta| meta.is_file()) {
-                    continue;
+                    if redo {
+                        continue;
+                    }
+                    return Err(StorageError::Corrupt(format!(
+                        "{} went missing before it was moved in",
+                        staged.display()
+                    )));
                 }
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent).map_err(err("create", parent))?;

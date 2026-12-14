@@ -78,7 +78,9 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// Runs `reader` on the open file and returns what it returned; `None`, without running it,
     /// when the file does not exist. Every byte `reader` reads is from one version of the file,
     /// even when a commit is called while it runs. `reader` should be quick: a commit may wait for
-    /// it.
+    /// it. It must never wait on the store, such as on a read or a commit's future, which may
+    /// wait behind that commit: a deadlock. A backend may run it on another thread, or inline
+    /// before returning the future, as the in-memory backend does.
     fn read_with(
         &self,
         key: Key,
@@ -148,8 +150,9 @@ pub enum StorageError {
     /// The file holds more than the read allowed.
     #[error("{key} holds {size} bytes, more than the {max} allowed")]
     TooLarge { key: Key, size: u64, max: u64 },
-    /// A commit would write or delete `key`, but a file whose name differs from it only by case
-    /// is there: `on_disk`, relative to the root. Nothing is committed.
+    /// A commit would write or delete `key`, but a file or directory on its path is named
+    /// differently only by case: `on_disk`, relative to the root (`Saves` for `saves/a.zip`).
+    /// Nothing is committed.
     #[error("{key} clashes with {on_disk}, which differs only by case")]
     NameClash { key: Key, on_disk: String },
     /// A commit would make `at` a file and a directory at once: `key` is a directory, a parent of

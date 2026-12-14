@@ -330,11 +330,7 @@ fn a_blocked_target_is_refused_before_the_commit_point() {
         .write(&key("saves/a.zip"), b"2".as_slice());
     let error = block_on(txn.commit()).unwrap_err();
     assert!(matches!(error, StorageError::Io { .. }), "{error}");
-    let named = if cfg!(windows) {
-        target.display().to_string()
-    } else {
-        target.parent().unwrap().display().to_string()
-    };
+    let named = target.display().to_string();
     assert!(error.to_string().contains(&named), "names {named}: {error}");
     drop(blocker);
     assert_eq!(read(&storage, "saves/a.zip").unwrap(), Some(b"1".to_vec()));
@@ -408,6 +404,96 @@ fn a_case_variant_on_disk_is_a_name_clash() {
         set(&["Save_001.zip"]),
         "nothing written"
     );
+
+    // A directory on the path counts too.
+    fs::create_dir_all(root.path().join("Settings")).unwrap();
+    fs::create_dir_all(root.path().join("saves").join("Old")).unwrap();
+    for (target, want) in [
+        ("settings/input.toml", "Settings"),
+        ("saves/old/save_001.zip", "saves/Old"),
+    ] {
+        match write(&storage, target, b"x") {
+            Err(StorageError::NameClash { on_disk, .. }) => assert_eq!(on_disk, want),
+            other => panic!("{target}: {other:?}"),
+        }
+    }
+    assert!(!root.path().join("settings").exists());
+    assert!(!root.path().join("saves").join("old").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn deleting_nothing_in_a_read_only_directory_is_fine() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = open(root.path());
+    write(&storage, "saves/a.zip", b"1").unwrap();
+    let Some(_blocker) = Blocker::new(&root.path().join("saves").join("a.zip")) else {
+        return;
+    };
+    let mut txn = storage.begin();
+    txn.delete(&key("saves/missing.zip"));
+    block_on(txn.commit()).unwrap();
+}
+
+/// A reader that queued behind a commit whose moves failed half way finds it pending and finished,
+/// never half applied.
+#[test]
+fn a_reader_queued_behind_a_failed_apply_never_sees_it_half_done() {
+    let root = tempfile::tempdir().unwrap();
+    let faults = FaultSwitch::default();
+    let storage = UserStorage::new(FsStorage::open_with_faults(root.path(), faults.clone()));
+    block_on(storage.ready()).unwrap();
+    let mut txn = storage.begin();
+    txn.write(&key("pair/1"), vec![0])
+        .write(&key("pair/2"), vec![0]);
+    block_on(txn.commit()).unwrap();
+
+    // Fails after the first of the two moves.
+    faults.arm_io_error(FaultPoint::Replaced, 0);
+    let writer = storage.clone();
+    let lister = storage.clone();
+    let pause = std::time::Duration::from_millis(100);
+    // Holding the reader lock, so the commit stages and then waits for it, and the listing waits
+    // behind the commit.
+    let queued = block_on(storage.read_with(&key("pair/1"), move |_| {
+        let mut txn = writer.begin();
+        txn.write(&key("pair/1"), vec![1; 2])
+            .write(&key("pair/2"), vec![1; 2]);
+        drop(txn.commit());
+        std::thread::sleep(pause);
+        let queued =
+            std::thread::spawn(move || block_on(lister.list(&KeyDir::new("pair").unwrap())));
+        std::thread::sleep(pause);
+        queued
+    }))
+    .unwrap()
+    .unwrap();
+    let sizes: Vec<u64> = queued
+        .join()
+        .unwrap()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.size)
+        .collect();
+    assert!(!faults.is_armed(), "the move failed");
+    assert_eq!(sizes, [2, 2]);
+    assert_eq!(storage.status(), SyncStatus::Synced);
+}
+
+/// `/proc` files say they are empty, so the size check passes and only the capped read catches
+/// one, as it would a file that grew after its size was read.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_larger_than_its_size_said_is_still_too_large() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = open(root.path());
+    std::os::unix::fs::symlink("/proc/self/status", root.path().join("status.txt")).unwrap();
+    let listing = block_on(storage.list(&KeyDir::root())).unwrap();
+    assert_eq!(listing[0].size, 0);
+    match block_on(storage.read(&key("status.txt"), 10)) {
+        Err(StorageError::TooLarge { size, max, .. }) => assert_eq!((size, max), (11, 10)),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

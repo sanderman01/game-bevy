@@ -62,7 +62,9 @@ impl UserStorage {
 
     /// Runs `reader` on the open file, for a caller that needs only part of it (an archive's
     /// index), and returns its result; `None` when the file does not exist. Everything `reader`
-    /// reads is from one version of the file. Keep it short: a commit may wait for it.
+    /// reads is from one version of the file. Keep it short: a commit may wait for it. Never wait
+    /// on the store inside it (a read, or a commit's future), which deadlocks behind a queued
+    /// commit; a commit may be called and its future dropped.
     pub fn read_with<T: Send + 'static>(
         &self,
         key: &Key,

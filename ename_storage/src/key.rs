@@ -120,6 +120,7 @@ fn check_path(value: &str, file: bool) -> Result<usize, InvalidName> {
 /// the file name before its first `.`, is a Windows device name (`con`, `nul.zip`, `com1.tar.zip`).
 /// The first segment is never `storage`, where the filesystem backend keeps its own files.
 ///
+// Not run: under the `dev` build's Bevy dynamic linking a doctest binary cannot find libstd.so.
 /// ```ignore
 /// # use ename_storage::Key;
 /// let key = Key::new("saves/save_001.zip").unwrap();

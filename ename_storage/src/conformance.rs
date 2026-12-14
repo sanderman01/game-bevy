@@ -577,6 +577,17 @@ fn file_dir_clashes(harness: &mut dyn Harness) {
         "p",
     );
     assert_eq!(read(&storage, "p"), None);
+    // The same changes handed to the backend directly, past the transaction's own check.
+    let mut bypass = storage.begin();
+    bypass
+        .write(&key("p"), b"p".as_slice())
+        .write(&key("p/q"), b"q".as_slice());
+    assert_clash(
+        block_on(storage.backend().commit(bypass.changes().clone())),
+        "p/q",
+        "p",
+    );
+    assert_eq!(read(&storage, "p"), None);
 
     // A directory stays when its last file goes.
     commit(&storage, |txn| {

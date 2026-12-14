@@ -80,6 +80,10 @@ impl MemoryStorage {
             .store
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        // Also here, for changes that reached the backend without a `Transaction`.
+        if let Some(clash) = changes.clash() {
+            return Err(clash);
+        }
         for (key, _) in changes.iter() {
             store.check(key)?;
         }
