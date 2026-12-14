@@ -1,0 +1,19 @@
+docs/user-storage.md
+  s_54c2ee83ce8b1a::t_84d498d1e580b3 57-60,135-137,187-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d98513c09db3d697fe5c489f3f28e8cb7695de09",
+  "prompts": {},
+  "sessions": {
+    "s_54c2ee83ce8b1a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_54c2ee83ce8b1a",
+        "model": "unknown"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
