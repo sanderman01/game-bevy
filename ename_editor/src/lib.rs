@@ -1,6 +1,6 @@
 //! `ename_editor` -- the egui editor: dock layout and the `Window` menu's windows, selection,
-//! viewport, console, gizmo integration, the `editor.get_view` / `editor.set_view` commands that switch between Scene
-//! and Game View, the `camera.*` and `viewpoint.*` commands that pose a camera, the `capture.*`
+//! viewport, console, gizmo integration, the `editor.get_view` / `editor.set_view` commands
+//! that switch between Scene and Game View, the `camera.*` and `viewpoint.*` commands that pose a camera, the `capture.*`
 //! sequences that capture several poses in one job, and the editor camera's memory across
 //! restarts.
 //!

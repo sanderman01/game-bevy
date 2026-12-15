@@ -38,7 +38,14 @@ impl WindowRegistry {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &WindowDescriptor> {
         self.0.iter()
     }
+
+    pub(crate) fn get(&self, title: &str) -> Option<&WindowDescriptor> {
+        self.0.iter().find(|descriptor| descriptor.title == title)
+    }
 }
+
+/// The viewport tabs' ids, which share the namespace window titles live in.
+const RESERVED_TITLES: [&str; 2] = ["SceneView", "GameView"];
 
 pub(crate) trait EditorWindowAppExt {
     /// Adds `descriptor` to the `Window` menu. Panics if its title is already registered.
@@ -49,10 +56,12 @@ impl EditorWindowAppExt for App {
     fn register_editor_window(&mut self, descriptor: WindowDescriptor) -> &mut Self {
         let mut registry = self.world_mut().get_resource_or_init::<WindowRegistry>();
         assert!(
-            registry
-                .0
-                .iter()
-                .all(|other| other.title != descriptor.title),
+            !RESERVED_TITLES.contains(&descriptor.title),
+            "editor window {:?} would share a viewport tab's id",
+            descriptor.title
+        );
+        assert!(
+            registry.get(descriptor.title).is_none(),
             "editor window {:?} registered twice",
             descriptor.title
         );
@@ -72,6 +81,8 @@ pub(crate) struct WindowContext<'a> {
     pub(crate) world: &'a mut World,
     pub(crate) selected_entities: &'a mut SelectedEntities,
     pub(crate) inspected: &'a mut InspectorSelection,
+    /// A window to open, or show, once the dock has drawn, by its title.
+    pub(crate) open_request: Option<&'static str>,
 }
 
 #[cfg(test)]
@@ -104,6 +115,12 @@ mod tests {
             .map(|descriptor| descriptor.title)
             .collect();
         assert_eq!(titles, ["B", "A"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "share a viewport tab's id")]
+    fn a_viewport_id_as_a_title_panics() {
+        App::new().register_editor_window(descriptor("SceneView"));
     }
 
     #[test]

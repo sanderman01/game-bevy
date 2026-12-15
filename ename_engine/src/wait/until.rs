@@ -286,7 +286,9 @@ fn evaluation(condition: &Condition, world: &mut World) -> Result<Evaluation, Co
                         capture.get()
                     ),
                 )
-                .with_hint("Use a `min_level` the buffer captures, or raise it in the Console window's Levels menu."));
+                .with_hint(
+                    "Use a `min_level` the buffer captures, or tick it in the Console's Levels menu.",
+                ));
             }
             if filter.after_sequence.is_none() {
                 filter.after_sequence = world

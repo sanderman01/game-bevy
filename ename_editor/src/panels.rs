@@ -1,7 +1,7 @@
 //! The dock: the two viewport tabs, and the windows the `Window` menu opens into it.
 
 use crate::inspector::InspectorSelection;
-use crate::windows::{DefaultDock, EditorWindow, WindowContext, WindowDescriptor};
+use crate::windows::{DefaultDock, EditorWindow, WindowContext, WindowDescriptor, WindowRegistry};
 use bevy::{
     camera::{CameraOutputMode, visibility::RenderLayers},
     prelude::*,
@@ -23,6 +23,7 @@ impl Plugin for PanelsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(bevy_egui::EguiPlugin::default())
             .insert_resource(UiState::new())
+            .init_resource::<WindowRegistry>()
             .add_systems(Startup, spawn_egui_camera)
             .add_systems(EguiPrimaryContextPass, show_ui_system)
             .register_type::<Option<Handle<Image>>>()
@@ -69,32 +70,46 @@ impl UiState {
     /// Opens the window `descriptor` registers, or shows it if it is open already.
     ///
     /// A new tab joins the leaf of an open window with the same [`DefaultDock`], wherever the
-    /// user has moved that window, and otherwise splits a new leaf off in its default place.
-    /// Does not move the dock's focus, so the keyboard stays on the viewport it was on.
+    /// user has moved that window, unless that leaf holds a viewport the new tab would hide.
+    /// Otherwise it splits a new leaf off in its default place. Does not move the dock's focus,
+    /// so the keyboard stays on the viewport it was on. An open window in a floating dock window
+    /// becomes its active tab, but egui_dock has no way to raise that floating window.
     pub(crate) fn open_window(&mut self, world: &mut World, descriptor: &WindowDescriptor) {
         if let Some(path) = self
             .state
             .find_tab_from(|tab| tab.window_title() == Some(descriptor.title))
         {
-            // Infallible: the path was just found.
-            let _ = self.state.set_active_tab(path);
+            let shown = self.state.set_active_tab(path);
+            debug_assert!(shown.is_ok(), "{shown:?} for a tab just found");
             return;
         }
         let tab = Tab::Window(OpenWindow {
             descriptor: *descriptor,
             window: (descriptor.create)(world),
         });
-        if let Some(path) = self
+        let sibling = self
             .state
-            .find_tab_from(|tab| tab.window_dock() == Some(descriptor.dock))
-            && let Ok(leaf) = self.state.leaf_mut(path.node_path())
+            .iter_all_tabs()
+            .filter(|(_, tab)| tab.window_dock() == Some(descriptor.dock))
+            .map(|(path, _)| path.node_path())
+            .find(|&path| {
+                self.state
+                    .leaf(path)
+                    .is_ok_and(|leaf| !leaf.tabs().iter().any(Tab::is_viewport))
+            });
+        if let Some(path) = sibling
+            && let Ok(leaf) = self.state.leaf_mut(path)
         {
             // Makes the new tab the active one.
             leaf.append_tab(tab);
             return;
         }
         // Viewports can neither close nor float, so their leaf is always on the main surface.
-        let Some(viewports) = self.state.find_tab_from(Tab::is_viewport) else {
+        let Some(viewports) = self
+            .state
+            .find_tab_from(|tab| matches!(tab, Tab::SceneView))
+            .or_else(|| self.state.find_tab_from(Tab::is_viewport))
+        else {
             self.state.push_to_focused_leaf(tab);
             return;
         };
@@ -132,6 +147,7 @@ impl UiState {
                 world,
                 selected_entities: &mut self.selected_entities,
                 inspected: &mut self.inspected,
+                open_request: None,
             },
             drawn: &mut drawn,
         };
@@ -141,6 +157,13 @@ impl UiState {
             .style(Style::from_egui(ui.style().as_ref()))
             .show_leaf_collapse_buttons(false)
             .show_inside(ui, &mut tab_viewer);
+        if let Some(title) = tab_viewer.cx.open_request
+            && let Some(descriptor) = world
+                .get_resource::<WindowRegistry>()
+                .and_then(|registry| registry.get(title).copied())
+        {
+            self.open_window(world, &descriptor);
+        }
 
         // After `show_inside`, which is where a click this pass moves the dock's focus.
         let focused = self.focused_viewport();
@@ -545,13 +568,9 @@ mod tests {
         }
         let node = |id| leaf_of(&state, id).0;
         assert_eq!(node("Bottom"), node("Bottom Too"));
-        let mut nodes = vec![
-            node("SceneView"),
-            node("Left"),
-            node("Right"),
-            node("Bottom"),
-        ];
-        nodes.dedup();
+        let nodes: std::collections::HashSet<_> = ["SceneView", "Left", "Right", "Bottom"]
+            .map(|id| (node(id).surface, node(id).node))
+            .into();
         assert_eq!(nodes.len(), 4);
         assert_eq!(node("SceneView"), node("GameView"));
     }
@@ -584,6 +603,63 @@ mod tests {
             (0.15..0.35).contains(&(bottom.height() / 600.0)),
             "{bottom:?}"
         );
+    }
+
+    #[test]
+    fn a_window_does_not_join_a_same_dock_sibling_in_the_viewport_leaf() {
+        let (mut world, mut state) = (world(), shared_leaf());
+        state.show_viewport(ActiveViewport::Scene).unwrap();
+        state.open_window(&mut world, &BOTTOM);
+        // As if the user had dragged Bottom into the viewports' leaf.
+        let path = state
+            .state
+            .find_tab_from(|tab| tab.id_text() == "Bottom")
+            .unwrap();
+        let bottom = state.state.remove_tab(path).unwrap();
+        let viewports = leaf_of(&state, "SceneView").0;
+        state.state.leaf_mut(viewports).unwrap().append_tab(bottom);
+        state.show_viewport(ActiveViewport::Scene).unwrap();
+
+        state.open_window(&mut world, &BOTTOM_TOO);
+        assert_ne!(
+            leaf_of(&state, "Bottom Too").0,
+            leaf_of(&state, "SceneView").0
+        );
+        assert_eq!(state.focused_viewport(), Some(ActiveViewport::Scene));
+    }
+
+    #[test]
+    fn a_window_joins_a_same_dock_sibling_in_a_floating_window() {
+        let (mut world, mut state) = (world(), shared_leaf());
+        state.open_window(&mut world, &BOTTOM);
+        let path = state
+            .state
+            .find_tab_from(|tab| tab.id_text() == "Bottom")
+            .unwrap();
+        let bottom = state.state.remove_tab(path).unwrap();
+        let floating = state.state.add_window(vec![bottom]);
+
+        state.open_window(&mut world, &BOTTOM_TOO);
+        assert_eq!(leaf_of(&state, "Bottom Too").0.surface, floating);
+        assert_eq!(tab_count(&state), 4);
+    }
+
+    #[test]
+    fn a_bottom_window_opens_under_scene_view_wherever_game_view_is() {
+        let (mut world, ctx) = (world(), egui::Context::default());
+        let mut dock = DockState::new(vec![Tab::GameView]);
+        dock.main_surface_mut()
+            .split_right(NodeIndex::root(), 0.5, vec![Tab::SceneView]);
+        let mut state = ui_state(dock);
+        state.open_window(&mut world, &BOTTOM);
+        pass(&mut state, &mut world, &ctx);
+        let rect = |id| leaf_of(&state, id).1.rect;
+        let (bottom, scene) = (rect("Bottom"), rect("SceneView"));
+        assert!(
+            (bottom.min.x - scene.min.x).abs() < 1.0,
+            "{bottom:?} {scene:?}"
+        );
+        assert!(bottom.min.y >= scene.max.y - 1.0, "{bottom:?} {scene:?}");
     }
 
     #[test]
@@ -647,6 +723,7 @@ mod tests {
                 world: &mut world,
                 selected_entities: &mut selected,
                 inspected: &mut inspected,
+                open_request: None,
             },
             drawn: &mut drawn,
         };

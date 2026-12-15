@@ -23,7 +23,7 @@ impl Plugin for InspectorWindowsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(DefaultInspectorConfigPlugin)
             .register_editor_window(WindowDescriptor {
-                title: "Inspector",
+                title: INSPECTOR,
                 dock: DefaultDock::Right,
                 create: |_| Box::new(Inspector),
             })
@@ -39,6 +39,9 @@ impl Plugin for InspectorWindowsPlugin {
             });
     }
 }
+
+/// Opened, or shown, when a picker chooses what it shows.
+const INSPECTOR: &str = "Inspector";
 
 /// What the Inspector shows: the selected entities, or what a picker chose.
 #[derive(Eq, PartialEq)]
@@ -88,7 +91,9 @@ struct Resources;
 impl EditorWindow for Resources {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut WindowContext) {
         let type_registry = cx.world.resource::<AppTypeRegistry>().0.clone();
-        select_resource(ui, &type_registry.read(), cx.inspected);
+        if select_resource(ui, &type_registry.read(), cx.inspected) {
+            cx.open_request = Some(INSPECTOR);
+        }
     }
 }
 
@@ -97,15 +102,18 @@ struct Assets;
 impl EditorWindow for Assets {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut WindowContext) {
         let type_registry = cx.world.resource::<AppTypeRegistry>().0.clone();
-        select_asset(ui, &type_registry.read(), cx.world, cx.inspected);
+        if select_asset(ui, &type_registry.read(), cx.world, cx.inspected) {
+            cx.open_request = Some(INSPECTOR);
+        }
     }
 }
 
+/// Lists the reflected resources; returns whether a click chose one.
 fn select_resource(
     ui: &mut egui::Ui,
     type_registry: &TypeRegistry,
     selection: &mut InspectorSelection,
-) {
+) -> bool {
     let mut resources: Vec<_> = type_registry
         .iter()
         .filter(|registration| registration.data::<ReflectResource>().is_some())
@@ -118,6 +126,7 @@ fn select_resource(
         .collect();
     resources.sort_by_key(|(name_a, _)| *name_a);
 
+    let mut chosen = false;
     for (resource_name, type_id) in resources {
         let selected = match *selection {
             InspectorSelection::Resource(selected, _) => selected == type_id,
@@ -126,16 +135,19 @@ fn select_resource(
 
         if ui.selectable_label(selected, resource_name).clicked() {
             *selection = InspectorSelection::Resource(type_id, resource_name.to_string());
+            chosen = true;
         }
     }
+    chosen
 }
 
+/// Lists every asset by type; returns whether a click chose one.
 fn select_asset(
     ui: &mut egui::Ui,
     type_registry: &TypeRegistry,
     world: &World,
     selection: &mut InspectorSelection,
-) {
+) -> bool {
     let mut assets: Vec<_> = type_registry
         .iter()
         .filter_map(|registration| {
@@ -149,6 +161,7 @@ fn select_asset(
         .collect();
     assets.sort_by_key(|(name_a, ..)| *name_a);
 
+    let mut chosen = false;
     for (asset_name, asset_type_id, reflect_asset) in assets {
         let handles: Vec<_> = reflect_asset.ids(world).collect();
 
@@ -165,8 +178,10 @@ fn select_asset(
                 {
                     *selection =
                         InspectorSelection::Asset(asset_type_id, asset_name.to_string(), handle);
+                    chosen = true;
                 }
             }
         });
     }
+    chosen
 }

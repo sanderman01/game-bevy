@@ -205,13 +205,7 @@ struct Console {
 
 impl EditorWindow for Console {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut WindowContext) {
-        self.ui(ui, cx.world);
-    }
-}
-
-impl Console {
-    fn ui(&mut self, ui: &mut egui::Ui, world: &World) {
-        draw(ui, &mut self.state, world);
+        draw(ui, &mut self.state, cx.world);
         // Drawn first: a level change rebuilds `tracing`'s callsite interest cache, so it waits
         // until the panel is drawn rather than happening between two of its widgets.
         if let Some(capture) = &self.capture {
@@ -678,9 +672,11 @@ mod tests {
 
     #[test]
     fn closing_the_console_drops_capture_back_to_the_default_level() {
-        use super::{CaptureLevel, ConsoleWindowPlugin, DEFAULT_LEVEL};
-        use crate::windows::WindowRegistry;
+        use super::{CaptureLevel, Console, ConsoleWindowPlugin, DEFAULT_LEVEL};
+        use crate::inspector::InspectorSelection;
+        use crate::windows::{EditorWindow, WindowContext, WindowRegistry};
         use bevy::app::App;
+        use bevy_inspector_egui::bevy_inspector::hierarchy::SelectedEntities;
 
         let mut app = App::new();
         // The reload handle is weak: the layer has to outlive the test.
@@ -692,11 +688,31 @@ mod tests {
             .iter()
             .next()
             .unwrap();
-        let console = (descriptor.create)(app.world_mut());
+        assert_eq!(descriptor.title, "Console");
         let capture = app.world().resource::<CaptureLevel>().clone();
+        let mut console = Console {
+            state: ConsoleState {
+                levels: LevelFilter([true; LEVELS.len()]),
+                ..ConsoleState::default()
+            },
+            capture: Some(capture.clone()),
+        };
 
-        capture.set(Level::TRACE);
+        // Trace ticked, as the Levels menu would leave it; one pass applies it.
+        let (mut selected, mut inspected) =
+            (SelectedEntities::default(), InspectorSelection::Entities);
+        let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            let mut cx = WindowContext {
+                world: app.world_mut(),
+                selected_entities: &mut selected,
+                inspected: &mut inspected,
+                open_request: None,
+            };
+            console.ui(ui, &mut cx);
+        });
+        output.textures_delta.clear();
         assert_eq!(capture.get(), Level::TRACE);
+
         drop(console);
         assert_eq!(capture.get(), DEFAULT_LEVEL);
     }
