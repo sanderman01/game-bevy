@@ -1,0 +1,40 @@
+ename_editor/src/inspector.rs
+  s_9e629a9e63a0be::t_901c850e02186e 26,43-45,94-96,105-107,111,116,129,138,141,144,150,164,181,186
+ename_editor/src/lib.rs
+  s_9e629a9e63a0be::t_b5d7c267836c7e 2-3
+ename_editor/src/panels.rs
+  s_9e629a9e63a0be::t_901c850e02186e 163
+  s_9e629a9e63a0be::t_b5d7c267836c7e 571-573,608-662
+  s_9e629a9e63a0be::t_c771ceaf29c722 73-76,82-83,90,92-101,108-112,150
+  s_9e629a9e63a0be::t_f809c4a76280d3 4,26,160-162,164-166,726
+  s_9e629a9e63a0be::t_ab32a85aef9fd2 663-664
+ename_editor/src/console.rs
+  s_9e629a9e63a0be::t_901c850e02186e 208
+  s_9e629a9e63a0be::t_64928c2a57d8a3 691,693-699,701-713,715
+  s_9e629a9e63a0be::t_e38d6f7fdf065d 675-677,679
+ename_editor/src/windows.rs
+  s_9e629a9e63a0be::t_819d9f6da4d538 59-64
+  s_9e629a9e63a0be::t_576f15da312225 121-125
+  s_9e629a9e63a0be::t_114906eb996ae7 41-44,47-48
+  s_9e629a9e63a0be::t_8edf63a2d0b26f 84-85
+  s_9e629a9e63a0be::t_1a45a6dc7b7781 49
+  s_9e629a9e63a0be::t_eae48a0cf2b526 120
+ename_engine/src/wait/until.rs
+  s_9e629a9e63a0be::t_b5d7c267836c7e 289-291
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "082c5667529a4dc4c34b26d13c1fd9264e45144f",
+  "prompts": {},
+  "sessions": {
+    "s_9e629a9e63a0be": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ec138532-0a12-46b8-a7d5-76e335a19afc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
