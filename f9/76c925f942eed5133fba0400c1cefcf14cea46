@@ -1,0 +1,56 @@
+ename_engine/src/debug_overlay/panes.rs
+  s_49235a54782649::t_68e9341191657b 1-452,465,467,471,475,481-482,488-489
+ename_engine/src/debug_overlay/mod.rs
+  s_49235a54782649::t_c6fbb47f5d62ad 1-53
+  s_49235a54782649::t_1d1695808c5767 82-86,111,117
+  s_49235a54782649::t_c37f75127fba90 55,58-67,87-88
+example_game_lib/src/stats.rs
+  s_49235a54782649::t_0f0b8a262937b1 1-2,5-8,10,15,22-26,29,34-35
+ename_engine/src/debug_overlay/panes/content.rs
+  s_49235a54782649::t_9a576ea9c84bf4 1-548,550,552
+  s_49235a54782649::t_8a6319b65f886b 549
+docs/agent-tools.md
+  s_49235a54782649::t_8e8608c5f1a026 893,967,969-976,987,990-995,998-1005,1007-1011,1013-1014,1017-1019,1023-1026,1030,1033-1036,1038-1039,1041-1044,1046-1048,1050-1053,1112
+docs/design.md
+  s_49235a54782649::t_63753a451119b5 31,79-82
+docs/design/perf-sampling.md
+  s_49235a54782649::t_792523b6743b76 9-10,52,68,70,74,76-80,82,84-89,93,95-115,127-128
+ename_editor/src/camera.rs
+  s_49235a54782649::t_8403df4e3a4650 19,463
+ename_editor/src/capture_sequence/fly.rs
+  s_49235a54782649::t_bd0c4ad7875ea5 64
+ename_editor/src/capture_sequence/mod.rs
+  s_49235a54782649::t_9b0f894c1f2782 594,606
+ename_editor/src/capture_sequence/viewpoints.rs
+  s_49235a54782649::t_75bcfc6b1a8ccd 54
+ename_editor/src/menu.rs
+  s_49235a54782649::t_1483ed15f7bb0a 111-114
+ename_engine/src/debug_overlay/tests.rs
+  s_49235a54782649::t_a2f8c51e75f0d3 1-649
+ename_engine/src/perf/mod.rs
+  s_49235a54782649::t_fdb3fac784440c 4,14,24,90,99
+ename_engine/src/perf/records.rs
+  s_49235a54782649::t_0855083fa07e29 16,18,20,194,205,219,224
+ename_engine/src/perf/sample.rs
+  s_49235a54782649::t_f9ef5a20f71722 26,43,492,808,810-811
+ename_engine/src/perf/statistics.rs
+  s_49235a54782649::t_3899770ec16ec0 1-2,6-11,13-19,73-74,84,86-92,95,97-98,102,104,106-108,113,115,117-118,123,126,129-130,133,137,142,146,149,152,154
+ename_engine/src/perf/tests.rs
+  s_49235a54782649::t_28b75711021df9 143-148,153,193,195,198,206,612,615,619-622,625,628,639,646,649,656-657,660,662-663,666,668-669,719
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f976c925f942eed5133fba0400c1cefcf14cea46",
+  "prompts": {},
+  "sessions": {
+    "s_49235a54782649": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "17862ebb-fc3b-4fc8-ad7f-d43738fcf218",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
