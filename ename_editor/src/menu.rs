@@ -1,5 +1,6 @@
-//! The top menu bar: `File` dropdown for stage operations (new/open/open-additive/save), and
-//! `View` dropdown for camera/viewport toggles (freeze origin) and debug gizmo overlays. The
+//! The top menu bar: `File` dropdown for stage operations (new/open/open-additive/save), `View`
+//! dropdown for camera/viewport toggles (freeze origin) and debug gizmo overlays, and `Window`
+//! dropdown listing the windows in `crate::windows::WindowRegistry`. The
 //! stage operations themselves live in `ename_engine::stage`; this module only draws the buttons,
 //! resolves the currently selected stage from the Hierarchy panel's selection, and asks the OS for
 //! a file when needed.
@@ -14,10 +15,20 @@ use ename_engine::stage::{
     save_stage, stage_of, write_stage_file,
 };
 
-/// Draws the top menu bar's `File` and `View` menus: `File` for stage operations
-/// (new/open/open-additive/save), and `View` for the camera's Freeze Origin toggle and the debug
-/// gizmo overlays.
-pub(crate) fn ui(ui: &mut egui::Ui, world: &mut World, selected: &mut SelectedEntities) {
+use crate::windows::{WindowDescriptor, WindowRegistry};
+
+/// Draws the top menu bar's `File`, `View` and `Window` menus: `File` for stage operations
+/// (new/open/open-additive/save), `View` for the camera's Freeze Origin toggle and the debug
+/// gizmo overlays, and `Window` for every registered editor window.
+///
+/// Returns the window the `Window` menu asked to open, if any, for the caller to open once the
+/// menu bar is drawn.
+pub(crate) fn ui(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    selected: &mut SelectedEntities,
+) -> Option<WindowDescriptor> {
+    let mut opened = None;
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
             if ui.button("Open New Stage").clicked() {
@@ -53,7 +64,16 @@ pub(crate) fn ui(ui: &mut egui::Ui, world: &mut World, selected: &mut SelectedEn
             ui.separator();
             debug_overlay_items(ui, world);
         });
+        ui.menu_button("Window", |ui| {
+            for descriptor in world.resource::<WindowRegistry>().iter() {
+                if ui.button(descriptor.title).clicked() {
+                    ui.close();
+                    opened = Some(*descriptor);
+                }
+            }
+        });
     });
+    opened
 }
 
 /// Draws the Freeze Origin checkbox. Disabled, rather than hidden, with no grid loaded: the

@@ -1,5 +1,5 @@
-//! `ename_editor` -- the egui editor: dock layout, selection, viewport, console, gizmo
-//! integration, the `editor.get_view` / `editor.set_view` commands that switch between Scene
+//! `ename_editor` -- the egui editor: dock layout and the `Window` menu's windows, selection,
+//! viewport, console, gizmo integration, the `editor.get_view` / `editor.set_view` commands that switch between Scene
 //! and Game View, the `camera.*` and `viewpoint.*` commands that pose a camera, the `capture.*`
 //! sequences that capture several poses in one job, and the editor camera's memory across
 //! restarts.
@@ -21,8 +21,10 @@ mod debug_switches;
 mod diagnostics;
 mod game_view;
 mod gizmo;
+mod hierarchy;
 mod input_commands;
 mod input_inject;
+mod inspector;
 mod menu;
 mod panels;
 mod selection;
@@ -30,6 +32,7 @@ mod ui_visibility;
 mod view_commands;
 mod viewpoints;
 mod viewport;
+mod windows;
 
 use std::path::PathBuf;
 
@@ -84,6 +87,9 @@ impl PluginGroup for EditorPlugins {
             .add(diagnostics::EditorDiagnosticsPlugin)
             .add(ename_engine::perf::PerfCommandsPlugin)
             .add(panels::PanelsPlugin)
+            .add(hierarchy::HierarchyWindowPlugin)
+            .add(inspector::InspectorWindowsPlugin)
+            .add(console::ConsoleWindowPlugin)
             .add(selection::SelectionPlugin)
             .add(viewport::ViewportPlugin)
             .add(camera::EditorCameraPlugin {

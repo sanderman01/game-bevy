@@ -1,4 +1,4 @@
-//! The Console tab: captured log events, one line per event, selectable and copyable.
+//! The Console window: captured log events, one line per event, selectable and copyable.
 //!
 //! The buffer is `ename_engine::log::LogBuffer`, which the engine fills whether or not the
 //! editor is linked in. This module only draws it.
@@ -10,9 +10,17 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use bevy::{ecs::world::World, log::Level};
+use bevy::{
+    app::{App, Plugin},
+    ecs::world::World,
+    log::Level,
+};
 use egui::{Align2, Color32, FontId, Key, Modifiers, Rect, Sense, TextStyle, Visuals, pos2, vec2};
 use ename_engine::log::{CaptureLevel, DEFAULT_LEVEL, LogBuffer, LogEntryRef};
+
+use crate::windows::{
+    DefaultDock, EditorWindow, EditorWindowAppExt, WindowContext, WindowDescriptor,
+};
 
 /// Character columns each field takes. Monospace, so a column is a multiple of one glyph width
 /// and the eye can scan a field straight down the page. The timestamp is as wide as [`Clock`]
@@ -135,7 +143,7 @@ impl LevelFilter {
     }
 }
 
-pub(crate) struct ConsoleState {
+struct ConsoleState {
     /// Selected rows by sequence number, not by index: the ring drops from the front, so an index
     /// would slide onto a different row as the buffer wraps. Ordered, so a copy comes out
     /// chronological.
@@ -171,7 +179,58 @@ impl Default for ConsoleState {
     }
 }
 
-pub(crate) fn ui(ui: &mut egui::Ui, state: &mut ConsoleState, world: &World) {
+/// Registers the Console window.
+pub(crate) struct ConsoleWindowPlugin;
+
+impl Plugin for ConsoleWindowPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_editor_window(WindowDescriptor {
+            title: "Console",
+            dock: DefaultDock::Bottom,
+            create: |world| {
+                Box::new(Console {
+                    state: ConsoleState::default(),
+                    capture: world.get_resource::<CaptureLevel>().cloned(),
+                })
+            },
+        });
+    }
+}
+
+/// The open Console. Its filters and selection go with it when it closes.
+struct Console {
+    state: ConsoleState,
+    capture: Option<CaptureLevel>,
+}
+
+impl EditorWindow for Console {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut WindowContext) {
+        self.ui(ui, cx.world);
+    }
+}
+
+impl Console {
+    fn ui(&mut self, ui: &mut egui::Ui, world: &World) {
+        draw(ui, &mut self.state, world);
+        // Drawn first: a level change rebuilds `tracing`'s callsite interest cache, so it waits
+        // until the panel is drawn rather than happening between two of its widgets.
+        if let Some(capture) = &self.capture {
+            capture.set(self.state.levels.capture_level());
+        }
+    }
+}
+
+/// A closed Console asks for no more than the default: Debug or Trace it had ticked would
+/// otherwise keep every such callsite formatting with nothing to show it.
+impl Drop for Console {
+    fn drop(&mut self) {
+        if let Some(capture) = &self.capture {
+            capture.set(DEFAULT_LEVEL);
+        }
+    }
+}
+
+fn draw(ui: &mut egui::Ui, state: &mut ConsoleState, world: &World) {
     let Some(buffer) = world.get_resource::<LogBuffer>().cloned() else {
         ui.label("No log buffer. `EnginePlugins` installs one.");
         return;
@@ -245,12 +304,6 @@ pub(crate) fn ui(ui: &mut egui::Ui, state: &mut ConsoleState, world: &World) {
     }
     shortcuts(ui, state, &buffer, &visible);
     rows(ui, state, &buffer, &visible);
-
-    // A level change rebuilds `tracing`'s callsite interest cache, so it waits until the panel is
-    // drawn rather than happening between two of its widgets.
-    if let Some(capture) = world.get_resource::<CaptureLevel>() {
-        capture.set(state.levels.capture_level());
-    }
 
     if clear {
         buffer.clear();
@@ -621,6 +674,31 @@ mod tests {
     /// Every row in a buffer holding 0..=10, unfiltered.
     fn all() -> Vec<u64> {
         (0..=10).collect()
+    }
+
+    #[test]
+    fn closing_the_console_drops_capture_back_to_the_default_level() {
+        use super::{CaptureLevel, ConsoleWindowPlugin, DEFAULT_LEVEL};
+        use crate::windows::WindowRegistry;
+        use bevy::app::App;
+
+        let mut app = App::new();
+        // The reload handle is weak: the layer has to outlive the test.
+        let _layer = ename_engine::log::capture_layer(&mut app);
+        app.add_plugins(ConsoleWindowPlugin);
+        let descriptor = *app
+            .world()
+            .resource::<WindowRegistry>()
+            .iter()
+            .next()
+            .unwrap();
+        let console = (descriptor.create)(app.world_mut());
+        let capture = app.world().resource::<CaptureLevel>().clone();
+
+        capture.set(Level::TRACE);
+        assert_eq!(capture.get(), Level::TRACE);
+        drop(console);
+        assert_eq!(capture.get(), DEFAULT_LEVEL);
     }
 
     #[test]

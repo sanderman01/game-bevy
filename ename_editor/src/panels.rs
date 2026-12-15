@@ -1,47 +1,33 @@
-//! The dock and its panels: hierarchy, inspector, console, resource and asset pickers.
+//! The dock: the two viewport tabs, and the windows the `Window` menu opens into it.
 
-use crate::console::ConsoleState;
+use crate::inspector::InspectorSelection;
+use crate::windows::{DefaultDock, EditorWindow, WindowContext, WindowDescriptor};
 use bevy::{
-    asset::{ReflectAsset, UntypedAssetId},
     camera::{CameraOutputMode, visibility::RenderLayers},
     prelude::*,
-    reflect::TypeRegistry,
     render::render_resource::BlendState,
 };
 use bevy_egui::{EguiGlobalSettings, EguiPrimaryContextPass, PrimaryEguiContext};
-use bevy_inspector_egui::DefaultInspectorConfigPlugin;
 use bevy_inspector_egui::bevy_egui::EguiContext;
-use bevy_inspector_egui::bevy_inspector::hierarchy::{SelectedEntities, hierarchy_ui};
-use bevy_inspector_egui::bevy_inspector::{
-    self, ui_for_entities_shared_components, ui_for_entity_with_children,
-};
+use bevy_inspector_egui::bevy_inspector::hierarchy::SelectedEntities;
 use egui::{LayerId, UiBuilder};
-use egui_dock::{DockArea, DockState, NodeIndex, Style};
+use egui_dock::{DockArea, DockState, NodeIndex, NodePath, Style, SurfaceIndex};
 use ename_engine::game_focus::{
     KeyboardOnGame, KeyboardOnSceneView, PointerInGameView, PointerOverGame,
 };
-use std::any::TypeId;
 
-/// Owns the dock layout, the egui context, and the inspector panels.
+/// Owns the dock layout and the egui context, and draws the windows that are open.
 pub(crate) struct PanelsPlugin;
 
 impl Plugin for PanelsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(bevy_egui::EguiPlugin::default())
-            .add_plugins(DefaultInspectorConfigPlugin)
             .insert_resource(UiState::new())
             .add_systems(Startup, spawn_egui_camera)
             .add_systems(EguiPrimaryContextPass, show_ui_system)
             .register_type::<Option<Handle<Image>>>()
             .register_type::<AlphaMode>();
     }
-}
-
-#[derive(Eq, PartialEq)]
-enum InspectorSelection {
-    Entities,
-    Resource(TypeId, String),
-    Asset(TypeId, String, UntypedAssetId),
 }
 
 /// Which of Scene View / Game View is shown, and so which camera is live.
@@ -59,41 +45,80 @@ pub(crate) enum ActiveViewport {
 
 #[derive(Resource)]
 pub(crate) struct UiState {
-    state: DockState<EguiWindow>,
+    state: DockState<Tab>,
     pub(crate) active_viewport: ActiveViewport,
     pub(crate) viewport_rect: egui::Rect,
     pub(crate) selected_entities: SelectedEntities,
-    selection: InspectorSelection,
+    inspected: InspectorSelection,
     pub(crate) pointer_in_viewport: bool,
-    console: ConsoleState,
 }
 
 impl UiState {
+    /// The two viewports and nothing else; windows open from the `Window` menu.
     pub(crate) fn new() -> Self {
-        let mut state = DockState::new(vec![EguiWindow::SceneView, EguiWindow::GameView]);
-        let tree = state.main_surface_mut();
-        let [game, _inspector] =
-            tree.split_right(NodeIndex::root(), 0.75, vec![EguiWindow::Inspector]);
-        let [game, _hierarchy] = tree.split_left(game, 0.2, vec![EguiWindow::Hierarchy]);
-        // Console first, because `egui_dock`'s `Leaf::new` makes tab zero the active one.
-        let [_game, _bottom] = tree.split_below(
-            game,
-            0.8,
-            vec![
-                EguiWindow::Console,
-                EguiWindow::Resources,
-                EguiWindow::Assets,
-            ],
-        );
-
         Self {
-            state,
+            state: DockState::new(vec![Tab::SceneView, Tab::GameView]),
             active_viewport: ActiveViewport::default(),
             selected_entities: SelectedEntities::default(),
-            selection: InspectorSelection::Entities,
+            inspected: InspectorSelection::Entities,
             viewport_rect: egui::Rect::NOTHING,
             pointer_in_viewport: false,
-            console: ConsoleState::default(),
+        }
+    }
+
+    /// Opens the window `descriptor` registers, or shows it if it is open already.
+    ///
+    /// A new tab joins the leaf of an open window with the same [`DefaultDock`], wherever the
+    /// user has moved that window, and otherwise splits a new leaf off in its default place.
+    /// Does not move the dock's focus, so the keyboard stays on the viewport it was on.
+    pub(crate) fn open_window(&mut self, world: &mut World, descriptor: &WindowDescriptor) {
+        if let Some(path) = self
+            .state
+            .find_tab_from(|tab| tab.window_title() == Some(descriptor.title))
+        {
+            // Infallible: the path was just found.
+            let _ = self.state.set_active_tab(path);
+            return;
+        }
+        let tab = Tab::Window(OpenWindow {
+            descriptor: *descriptor,
+            window: (descriptor.create)(world),
+        });
+        if let Some(path) = self
+            .state
+            .find_tab_from(|tab| tab.window_dock() == Some(descriptor.dock))
+            && let Ok(leaf) = self.state.leaf_mut(path.node_path())
+        {
+            // Makes the new tab the active one.
+            leaf.append_tab(tab);
+            return;
+        }
+        // Viewports can neither close nor float, so their leaf is always on the main surface.
+        let Some(viewports) = self.state.find_tab_from(Tab::is_viewport) else {
+            self.state.push_to_focused_leaf(tab);
+            return;
+        };
+        // A split focuses the new leaf and renumbers the nodes it moves, so the focused leaf is
+        // found again afterwards by one of its tabs.
+        let focused = self.state.focused_leaf().and_then(|path| {
+            let leaf = self.state.leaf(path).ok()?;
+            Some((path.surface, leaf.tabs().first()?.id_text()))
+        });
+        let tree = &mut self.state[SurfaceIndex::main()];
+        // egui_dock's `fraction` is the share of the left or top node, whichever one is new.
+        match descriptor.dock {
+            DefaultDock::Left => tree.split_left(NodeIndex::root(), 0.15, vec![tab]),
+            DefaultDock::Right => tree.split_right(NodeIndex::root(), 0.8, vec![tab]),
+            DefaultDock::Bottom => tree.split_below(viewports.node, 0.75, vec![tab]),
+        };
+        let refocus = focused.and_then(|(surface, id)| {
+            let (node, _) = self.state[surface].find_tab_from(|tab| tab.id_text() == id)?;
+            Some(NodePath { surface, node })
+        });
+        match refocus {
+            Some(path) => self.state.set_focused_node_and_surface(path),
+            // The root is a split now, and focusing a split clears the focus.
+            None => self.state[SurfaceIndex::main()].set_focused_node(NodeIndex::root()),
         }
     }
 
@@ -103,11 +128,12 @@ impl UiState {
             .retain(|entity| world.get_entity(entity).is_ok());
         let mut drawn = DrawnViewports::default();
         let mut tab_viewer = TabViewer {
-            world,
+            cx: WindowContext {
+                world,
+                selected_entities: &mut self.selected_entities,
+                inspected: &mut self.inspected,
+            },
             drawn: &mut drawn,
-            selected_entities: &mut self.selected_entities,
-            selection: &mut self.selection,
-            console: &mut self.console,
         };
         // No collapse buttons: egui_dock 0.19 can collapse a leaf or minimize a window but has
         // no public way to expand or restore one, so `show_viewport` could not undo it.
@@ -173,8 +199,8 @@ impl UiState {
         let path = self.state.focused_leaf()?;
         let leaf = self.state.leaf(path).ok()?;
         match leaf.tabs().get(leaf.active.0)? {
-            EguiWindow::SceneView => Some(ActiveViewport::Scene),
-            EguiWindow::GameView => Some(ActiveViewport::Game),
+            Tab::SceneView => Some(ActiveViewport::Scene),
+            Tab::GameView => Some(ActiveViewport::Game),
             _ => None,
         }
     }
@@ -185,13 +211,14 @@ impl UiState {
     /// Takes effect in `active_viewport` at once; the layout and cameras follow on the next pass.
     pub(crate) fn show_viewport(&mut self, viewport: ActiveViewport) -> Result<(), String> {
         let tab = match viewport {
-            ActiveViewport::Scene => EguiWindow::SceneView,
-            ActiveViewport::Game => EguiWindow::GameView,
-        };
+            ActiveViewport::Scene => Tab::SceneView,
+            ActiveViewport::Game => Tab::GameView,
+        }
+        .id_text();
         let path = self
             .state
-            .find_tab(&tab)
-            .ok_or_else(|| format!("the {tab:?} tab was closed and the editor cannot reopen it"))?;
+            .find_tab_from(|candidate| candidate.id_text() == tab)
+            .ok_or_else(|| format!("the {tab} tab was closed and the editor cannot reopen it"))?;
         // Unreachable with the collapse buttons hidden, but a selected tab in a collapsed leaf
         // would report success and never draw.
         let tree = &self.state[path.surface];
@@ -199,14 +226,14 @@ impl UiState {
         while let Some(index) = node {
             if tree[index].is_collapsed() {
                 return Err(format!(
-                    "the {tab:?} tab is in a collapsed dock panel; expand it first"
+                    "the {tab} tab is in a collapsed dock panel; expand it first"
                 ));
             }
             node = index.parent();
         }
         self.state
             .set_active_tab(path)
-            .map_err(|err| format!("cannot show the {tab:?} tab: {err:?}"))?;
+            .map_err(|err| format!("cannot show the {tab} tab: {err:?}"))?;
         self.state.set_focused_node_and_surface(path.node_path());
         self.active_viewport = viewport;
         Ok(())
@@ -247,159 +274,90 @@ fn resolve_viewport(
     }
 }
 
-#[derive(Debug, PartialEq)]
-enum EguiWindow {
+enum Tab {
     SceneView,
     GameView,
-    Console,
-    Hierarchy,
-    Resources,
-    Assets,
-    Inspector,
+    Window(OpenWindow),
 }
 
-struct TabViewer<'a> {
-    world: &'a mut World,
-    selected_entities: &'a mut SelectedEntities,
-    selection: &'a mut InspectorSelection,
-    drawn: &'a mut DrawnViewports,
-    console: &'a mut ConsoleState,
+/// A window open in the dock. Dropping the tab drops the window.
+struct OpenWindow {
+    descriptor: WindowDescriptor,
+    window: Box<dyn EditorWindow>,
 }
 
-impl egui_dock::TabViewer for TabViewer<'_> {
-    type Tab = EguiWindow;
-
-    fn ui(&mut self, ui: &mut egui_dock::egui::Ui, window: &mut Self::Tab) {
-        let type_registry = self.world.resource::<AppTypeRegistry>().0.clone();
-        let type_registry = type_registry.read();
-
-        match window {
-            EguiWindow::SceneView => self.drawn.scene = Some(ui.clip_rect()),
-            EguiWindow::GameView => {
-                self.drawn.game = Some(ui.clip_rect());
-                crate::game_view::ui(ui, self.world);
-            }
-            EguiWindow::Hierarchy => {
-                let selected = hierarchy_ui(self.world, ui, self.selected_entities);
-                if selected {
-                    *self.selection = InspectorSelection::Entities;
-                }
-            }
-            EguiWindow::Console => crate::console::ui(ui, self.console, self.world),
-            EguiWindow::Resources => select_resource(ui, &type_registry, self.selection),
-            EguiWindow::Assets => select_asset(ui, &type_registry, self.world, self.selection),
-            EguiWindow::Inspector => match *self.selection {
-                InspectorSelection::Entities => match self.selected_entities.as_slice() {
-                    &[entity] => ui_for_entity_with_children(self.world, entity, ui),
-                    entities => ui_for_entities_shared_components(self.world, entities, ui),
-                },
-                InspectorSelection::Resource(type_id, ref name) => {
-                    ui.label(name);
-                    bevy_inspector::by_type_id::ui_for_resource(
-                        self.world,
-                        type_id,
-                        ui,
-                        name,
-                        &type_registry,
-                    )
-                }
-                InspectorSelection::Asset(type_id, ref name, handle) => {
-                    ui.label(name);
-                    bevy_inspector::by_type_id::ui_for_asset(
-                        self.world,
-                        type_id,
-                        handle,
-                        ui,
-                        &type_registry,
-                    );
-                }
-            },
+impl Tab {
+    /// The tab's egui id and title, unique in the dock.
+    fn id_text(&self) -> &'static str {
+        match self {
+            Tab::SceneView => "SceneView",
+            Tab::GameView => "GameView",
+            Tab::Window(open) => open.descriptor.title,
         }
     }
 
-    fn id(&mut self, window: &mut Self::Tab) -> egui_dock::egui::Id {
-        egui_dock::egui::Id::new(self.title(window).text())
+    fn window_title(&self) -> Option<&'static str> {
+        match self {
+            Tab::Window(open) => Some(open.descriptor.title),
+            _ => None,
+        }
     }
 
-    fn title(&mut self, window: &mut Self::Tab) -> egui_dock::egui::WidgetText {
-        format!("{window:?}").into()
+    fn window_dock(&self) -> Option<DefaultDock> {
+        match self {
+            Tab::Window(open) => Some(open.descriptor.dock),
+            _ => None,
+        }
+    }
+
+    fn is_viewport(&self) -> bool {
+        matches!(self, Tab::SceneView | Tab::GameView)
+    }
+}
+
+struct TabViewer<'a> {
+    cx: WindowContext<'a>,
+    drawn: &'a mut DrawnViewports,
+}
+
+impl egui_dock::TabViewer for TabViewer<'_> {
+    type Tab = Tab;
+
+    fn ui(&mut self, ui: &mut egui_dock::egui::Ui, tab: &mut Self::Tab) {
+        match tab {
+            Tab::SceneView => self.drawn.scene = Some(ui.clip_rect()),
+            Tab::GameView => {
+                self.drawn.game = Some(ui.clip_rect());
+                crate::game_view::ui(ui, self.cx.world);
+            }
+            Tab::Window(open) => open.window.ui(ui, &mut self.cx),
+        }
+    }
+
+    fn id(&mut self, tab: &mut Self::Tab) -> egui_dock::egui::Id {
+        egui_dock::egui::Id::new(tab.id_text())
+    }
+
+    fn title(&mut self, tab: &mut Self::Tab) -> egui_dock::egui::WidgetText {
+        tab.id_text().into()
+    }
+
+    /// Nothing reopens a viewport, and `editor.set_view` needs both.
+    fn is_closeable(&self, tab: &Self::Tab) -> bool {
+        !tab.is_viewport()
+    }
+
+    /// Scene View renders behind the dock, on the background layer, so it cannot float; Game
+    /// View stays with it so the main surface always holds the viewport leaf.
+    fn allowed_in_windows(&self, tab: &mut Self::Tab) -> bool {
+        !tab.is_viewport()
     }
 
     /// Scene View is the one tab egui must not paint over: its camera renders straight into the
     /// window behind the dock. Game View arrives as an egui texture and needs a background under
     /// it, for the frames where there is no stage camera to draw.
-    fn clear_background(&self, window: &Self::Tab) -> bool {
-        !matches!(window, EguiWindow::SceneView)
-    }
-}
-
-fn select_resource(
-    ui: &mut egui::Ui,
-    type_registry: &TypeRegistry,
-    selection: &mut InspectorSelection,
-) {
-    let mut resources: Vec<_> = type_registry
-        .iter()
-        .filter(|registration| registration.data::<ReflectResource>().is_some())
-        .map(|registration| {
-            (
-                registration.type_info().type_path_table().short_path(),
-                registration.type_id(),
-            )
-        })
-        .collect();
-    resources.sort_by_key(|(name_a, _)| *name_a);
-
-    for (resource_name, type_id) in resources {
-        let selected = match *selection {
-            InspectorSelection::Resource(selected, _) => selected == type_id,
-            _ => false,
-        };
-
-        if ui.selectable_label(selected, resource_name).clicked() {
-            *selection = InspectorSelection::Resource(type_id, resource_name.to_string());
-        }
-    }
-}
-
-fn select_asset(
-    ui: &mut egui::Ui,
-    type_registry: &TypeRegistry,
-    world: &World,
-    selection: &mut InspectorSelection,
-) {
-    let mut assets: Vec<_> = type_registry
-        .iter()
-        .filter_map(|registration| {
-            let reflect_asset = registration.data::<ReflectAsset>()?;
-            Some((
-                registration.type_info().type_path_table().short_path(),
-                registration.type_id(),
-                reflect_asset,
-            ))
-        })
-        .collect();
-    assets.sort_by_key(|(name_a, ..)| *name_a);
-
-    for (asset_name, asset_type_id, reflect_asset) in assets {
-        let handles: Vec<_> = reflect_asset.ids(world).collect();
-
-        ui.collapsing(format!("{asset_name} ({})", handles.len()), |ui| {
-            for handle in handles {
-                let selected = match *selection {
-                    InspectorSelection::Asset(_, _, selected_id) => selected_id == handle,
-                    _ => false,
-                };
-
-                if ui
-                    .selectable_label(selected, format!("{handle:?}"))
-                    .clicked()
-                {
-                    *selection =
-                        InspectorSelection::Asset(asset_type_id, asset_name.to_string(), handle);
-                }
-            }
-        });
+    fn clear_background(&self, tab: &Self::Tab) -> bool {
+        !matches!(tab, Tab::SceneView)
     }
 }
 
@@ -430,9 +388,14 @@ fn show_ui_system(world: &mut World) {
         // Claims a horizontal strip at the top of `ui` and advances `ui`'s own cursor past it,
         // the same way `console.rs`'s `egui::Panel::bottom(...)` claims the detail pane's slice
         // of its tab -- so the dock below only ever sees what's left.
-        egui::Panel::top("menu_bar").show(&mut ui, |ui| {
-            crate::menu::ui(ui, world, &mut ui_state.selected_entities);
-        });
+        let opened = egui::Panel::top("menu_bar")
+            .show(&mut ui, |ui| {
+                crate::menu::ui(ui, world, &mut ui_state.selected_entities)
+            })
+            .inner;
+        if let Some(descriptor) = opened {
+            ui_state.open_window(world, &descriptor);
+        }
         ui_state.ui(world, &mut ui);
     });
 }
@@ -467,7 +430,7 @@ fn spawn_egui_camera(mut commands: Commands, mut egui_global_settings: ResMut<Eg
 mod tests {
     use super::*;
 
-    fn ui_state(state: DockState<EguiWindow>) -> UiState {
+    fn ui_state(state: DockState<Tab>) -> UiState {
         UiState {
             state,
             ..UiState::new()
@@ -476,18 +439,15 @@ mod tests {
 
     /// Two viewports in one leaf, as the default layout has them.
     fn shared_leaf() -> UiState {
-        ui_state(DockState::new(vec![
-            EguiWindow::SceneView,
-            EguiWindow::GameView,
-        ]))
+        ui_state(DockState::new(vec![Tab::SceneView, Tab::GameView]))
     }
 
     /// Scene View and Game View side by side, so both draw every pass.
     fn split_leaves() -> UiState {
-        let mut state = DockState::new(vec![EguiWindow::SceneView]);
+        let mut state = DockState::new(vec![Tab::SceneView]);
         state
             .main_surface_mut()
-            .split_right(NodeIndex::root(), 0.5, vec![EguiWindow::GameView]);
+            .split_right(NodeIndex::root(), 0.5, vec![Tab::GameView]);
         ui_state(state)
     }
 
@@ -509,6 +469,199 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<AppTypeRegistry>();
         world
+    }
+
+    struct Blank;
+
+    impl EditorWindow for Blank {
+        fn ui(&mut self, _ui: &mut egui::Ui, _cx: &mut WindowContext) {}
+    }
+
+    fn blank(_: &mut World) -> Box<dyn EditorWindow> {
+        Box::new(Blank)
+    }
+
+    const LEFT: WindowDescriptor = WindowDescriptor {
+        title: "Left",
+        dock: DefaultDock::Left,
+        create: blank,
+    };
+    const RIGHT: WindowDescriptor = WindowDescriptor {
+        title: "Right",
+        dock: DefaultDock::Right,
+        create: blank,
+    };
+    const BOTTOM: WindowDescriptor = WindowDescriptor {
+        title: "Bottom",
+        dock: DefaultDock::Bottom,
+        create: blank,
+    };
+    const BOTTOM_TOO: WindowDescriptor = WindowDescriptor {
+        title: "Bottom Too",
+        dock: DefaultDock::Bottom,
+        create: blank,
+    };
+
+    fn tab_count(state: &UiState) -> usize {
+        state.state.iter_all_tabs().count()
+    }
+
+    fn leaf_of<'a>(state: &'a UiState, id: &str) -> (NodePath, &'a egui_dock::LeafNode<Tab>) {
+        let path = state
+            .state
+            .find_tab_from(|tab| tab.id_text() == id)
+            .unwrap_or_else(|| panic!("no {id} tab"));
+        let path = path.node_path();
+        (path, state.state.leaf(path).unwrap())
+    }
+
+    #[test]
+    fn the_default_layout_holds_only_the_viewports() {
+        let state = UiState::new();
+        let ids: Vec<_> = state
+            .state
+            .iter_all_tabs()
+            .map(|(_, tab)| tab.id_text())
+            .collect();
+        assert_eq!(ids, ["SceneView", "GameView"]);
+    }
+
+    #[test]
+    fn opening_an_open_window_shows_it_without_a_second_tab() {
+        let (mut world, mut state) = (world(), shared_leaf());
+        state.open_window(&mut world, &BOTTOM);
+        state.open_window(&mut world, &BOTTOM_TOO);
+        state.open_window(&mut world, &BOTTOM);
+        assert_eq!(tab_count(&state), 4);
+        let (_, leaf) = leaf_of(&state, "Bottom");
+        assert_eq!(leaf.tabs()[leaf.active.0].id_text(), "Bottom");
+    }
+
+    #[test]
+    fn windows_of_one_dock_share_a_leaf_and_each_dock_gets_its_own() {
+        let (mut world, mut state) = (world(), shared_leaf());
+        for descriptor in [BOTTOM, LEFT, RIGHT, BOTTOM_TOO] {
+            state.open_window(&mut world, &descriptor);
+        }
+        let node = |id| leaf_of(&state, id).0;
+        assert_eq!(node("Bottom"), node("Bottom Too"));
+        let mut nodes = vec![
+            node("SceneView"),
+            node("Left"),
+            node("Right"),
+            node("Bottom"),
+        ];
+        nodes.dedup();
+        assert_eq!(nodes.len(), 4);
+        assert_eq!(node("SceneView"), node("GameView"));
+    }
+
+    #[test]
+    fn each_default_dock_takes_its_side_and_share_of_the_window() {
+        let (mut world, ctx, mut state) = (world(), egui::Context::default(), shared_leaf());
+        for descriptor in [LEFT, RIGHT, BOTTOM] {
+            state.open_window(&mut world, &descriptor);
+        }
+        pass(&mut state, &mut world, &ctx);
+        let rect = |id| leaf_of(&state, id).1.rect;
+        let (left, right, bottom, viewports) = (
+            rect("Left"),
+            rect("Right"),
+            rect("Bottom"),
+            rect("SceneView"),
+        );
+
+        assert!(left.min.x < 1.0 && left.height() > 590.0, "{left:?}");
+        assert!((0.1..0.2).contains(&(left.width() / 800.0)), "{left:?}");
+        assert!(right.max.x > 799.0 && right.height() > 590.0, "{right:?}");
+        assert!((0.12..0.25).contains(&(right.width() / 800.0)), "{right:?}");
+        assert!(
+            bottom.min.y >= viewports.max.y - 1.0,
+            "{bottom:?} {viewports:?}"
+        );
+        assert!((bottom.min.x - viewports.min.x).abs() < 1.0);
+        assert!(
+            (0.15..0.35).contains(&(bottom.height() / 600.0)),
+            "{bottom:?}"
+        );
+    }
+
+    #[test]
+    fn opening_windows_leaves_the_keyboard_on_the_viewport() {
+        for mut state in [shared_leaf(), split_leaves()] {
+            let mut world = world();
+            state.show_viewport(ActiveViewport::Game).unwrap();
+            for descriptor in [LEFT, BOTTOM, RIGHT, BOTTOM_TOO, LEFT] {
+                state.open_window(&mut world, &descriptor);
+                assert_eq!(state.focused_viewport(), Some(ActiveViewport::Game));
+            }
+        }
+    }
+
+    #[test]
+    fn closing_a_window_drops_it_and_reopening_builds_a_new_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CREATED: AtomicUsize = AtomicUsize::new(0);
+        static DROPPED: AtomicUsize = AtomicUsize::new(0);
+        struct Counted;
+        impl EditorWindow for Counted {
+            fn ui(&mut self, _ui: &mut egui::Ui, _cx: &mut WindowContext) {}
+        }
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                DROPPED.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let counted = WindowDescriptor {
+            title: "Counted",
+            dock: DefaultDock::Bottom,
+            create: |_| {
+                CREATED.fetch_add(1, Ordering::SeqCst);
+                Box::new(Counted)
+            },
+        };
+
+        let (mut world, mut state) = (world(), shared_leaf());
+        state.open_window(&mut world, &counted);
+        let path = state
+            .state
+            .find_tab_from(|tab| tab.id_text() == "Counted")
+            .unwrap();
+        drop(state.state.remove_tab(path));
+        assert_eq!(DROPPED.load(Ordering::SeqCst), 1);
+        assert_eq!(tab_count(&state), 2);
+
+        state.open_window(&mut world, &counted);
+        assert_eq!(CREATED.load(Ordering::SeqCst), 2);
+        assert_eq!(tab_count(&state), 3);
+    }
+
+    #[test]
+    fn viewports_cannot_close_or_float_and_windows_can() {
+        use egui_dock::TabViewer as _;
+        let (mut world, mut drawn) = (world(), DrawnViewports::default());
+        let (mut selected, mut inspected) =
+            (SelectedEntities::default(), InspectorSelection::Entities);
+        let viewer = TabViewer {
+            cx: WindowContext {
+                world: &mut world,
+                selected_entities: &mut selected,
+                inspected: &mut inspected,
+            },
+            drawn: &mut drawn,
+        };
+        let window = Tab::Window(OpenWindow {
+            descriptor: LEFT,
+            window: Box::new(Blank),
+        });
+        for (mut tab, movable) in [
+            (Tab::SceneView, false),
+            (Tab::GameView, false),
+            (window, true),
+        ] {
+            assert_eq!(viewer.is_closeable(&tab), movable);
+            assert_eq!(viewer.allowed_in_windows(&mut tab), movable);
+        }
     }
 
     #[test]
@@ -562,7 +715,10 @@ mod tests {
     #[test]
     fn showing_a_tab_in_a_collapsed_leaf_fails_and_changes_nothing() {
         let mut state = split_leaves();
-        let path = state.state.find_tab(&EguiWindow::GameView).unwrap();
+        let path = state
+            .state
+            .find_tab_from(|tab| matches!(tab, Tab::GameView))
+            .unwrap();
         state.state[path.surface][path.node].set_collapsed(true);
         assert!(state.show_viewport(ActiveViewport::Game).is_err());
         assert_eq!(state.active_viewport, ActiveViewport::Scene);
@@ -571,7 +727,7 @@ mod tests {
 
     #[test]
     fn showing_a_closed_tab_fails_and_changes_nothing() {
-        let mut state = ui_state(DockState::new(vec![EguiWindow::SceneView]));
+        let mut state = ui_state(DockState::new(vec![Tab::SceneView]));
         assert!(state.show_viewport(ActiveViewport::Game).is_err());
         assert_eq!(state.active_viewport, ActiveViewport::Scene);
     }

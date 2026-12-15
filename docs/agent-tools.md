@@ -105,7 +105,9 @@ says how it went in the `note`; a game that does not settle in time still counts
 | `preset` | `--preset` | A named set of the options above, under the explicit ones. |
 
 The same size and dock layout give the same view sizes, so captures and perf samples from two
-launches compare. Every launch starts from defaults in layers, later ones winning field by field
+launches compare. The editor starts with only Scene View and Game View docked; the Hierarchy,
+Inspector, Console, Resources and Assets windows open from the `Window` menu (since 2026-12), so
+captures from before then were taken in smaller views. Every launch starts from defaults in layers, later ones winning field by field
 (`debug` merges by switch name):
 
 1. Built into the launcher: `window_background: true`, and preset `perf`, the performance
