@@ -108,9 +108,10 @@ fn debug_overlay_items(ui: &mut egui::Ui, world: &mut World) {
     switch_checkbox(
         ui,
         world,
-        "overlay.stats",
-        "Statistics",
-        "Frame, CPU and GPU times per view, top right of each view (F3).",
+        "overlay.debug",
+        "Debug Overlay",
+        "Panes down the sides of each view: Statistics (frame, CPU and GPU times) and what the \
+         game adds (F3).",
     );
 }
 

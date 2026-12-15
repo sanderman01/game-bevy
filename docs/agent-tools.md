@@ -890,7 +890,7 @@ only `cpu_main` can be named.
 | `hitchy` | Over 5 % of frames were hitches. The hitches are the finding. |
 | `unstable_view` | The view changed again after a restart, or (in `perf_compare`) an arm's steps or the two arms ran at different sizes; the runs are kept anyway. |
 | `window_occluded` | The window was covered or minimized; the compositor may throttle it. |
-| `stats_panel_on` | The statistics panel was on, so its cost is in the numbers. |
+| `debug_overlay_on` | The debug overlay was on, so its cost is in the numbers. |
 | `video_recording` | A `video_record` ran during the sample, so readback and encoder cost is in the numbers. |
 | `views_truncated` | Over 64 cameras in a frame; the rest were not timed. |
 | `no_render_diagnostics` | No `RenderDiagnosticsPlugin` in this build; `passes` is unavailable. |
@@ -964,13 +964,16 @@ stops the job and the error names the step. Cancelling also cancels an arm's job
 and waits for it to end (progress `phase: "cancelling"`) before `restore` runs; the compare stays
 running, and `perf_busy` holds, until then.
 
-### The statistics panel
+### The debug overlay and its Statistics pane
 
-The debug switch `overlay.stats` (key `F3` in editor and release builds, View > Statistics in
-the editor) shows a panel in the top right corner of each view: the Scene View, the Game View, and
-the window in a release build. One panel per host camera: the `MainCameraFilter` camera, plus any
-camera with `StatsPanelHost` (the editor puts it on `Editor Camera`). The panel of a hidden view
-draws nothing.
+The debug switch `overlay.debug` (key `F3` in editor and release builds, View > Debug Overlay in
+the editor) shows the debug overlay on each view: the Scene View, the Game View, and the window
+in a release build. The overlay is a column of panes down the left and one down the right of the
+view; panes on one side stack top to bottom. One overlay per host camera: the
+`MainCameraFilter` camera, plus any camera with `DebugOverlayHost` (the editor puts it on
+`Editor Camera`). The overlay of a hidden view draws nothing.
+
+The engine's own pane is Statistics, top right (`StatisticsPane`, order 0):
 
 | Row | Shows |
 | --- | --- |
@@ -981,60 +984,73 @@ draws nothing.
 | Entities | Entity count |
 | View | This view's physical size |
 
-The panel stays small on purpose; `perf_sample` reports the rest (render wall time, per-view
+The pane stays small on purpose; `perf_sample` reports the rest (render wall time, per-view
 times, passes, counters).
 
-Game code adds its own sections and rows at runtime. Content is entities under one
-`Statistics content` root, apart from the panels, so it survives the switch going off; every
-panel draws it. The built-in sections, `StatsFpsSection` (order 0), `StatsTimingSection` (10,
-header `ms median max`) and `StatsSceneSection` (20), are spawned in `PreStartup`, so add
-content from `Startup` on:
+Game code adds its own panes, sections and rows at runtime, in `ename_engine::debug_overlay`.
+Content is entities under one `Debug overlay content` root (`DebugOverlayContent`), apart from
+the overlays, so it survives the switch going off; every overlay draws it. The tree is
+`DebugPane` → `DebugSection` → `DebugRow`. The Statistics pane and its sections,
+`StatsFpsSection` (order 0), `StatsTimingSection` (10, header `ms median max`) and
+`StatsSceneSection` (20), are spawned in `PreStartup`, so add content from `Startup` on:
 
 ```rust
-use ename_engine::perf::{StatsCells, StatsRow, StatsSceneSection, StatsSection};
+use ename_engine::{
+    debug_overlay::{DebugCells, DebugPane, DebugPaneSide, DebugRow, DebugSection},
+    perf::StatsSceneSection,
+};
 
-fn add_stats(mut commands: Commands, scene: Single<Entity, With<StatsSceneSection>>) {
-    // A section of its own: a title, a header (label column, then one per value column), rows.
+fn add_panes(mut commands: Commands, scene: Single<Entity, With<StatsSceneSection>>) {
+    // A pane of its own, top of the left side, with one section: a header (label column, then
+    // one per value column) and rows.
     commands.spawn((
-        StatsSection::titled("Streaming", 100).with_header(["", "tiles"]),
-        children![StatsRow::system("Loaded", 0, loaded_tiles)],
+        DebugPane::new("Streaming", DebugPaneSide::Left, 0),
+        children![(
+            DebugSection::new(0).with_header(["", "tiles"]),
+            children![DebugRow::system("Loaded", 0, loaded_tiles)],
+        )],
     ));
-    // One row in a built-in section, between Entities (0) and View (10).
-    commands.spawn((StatsRow::diagnostic("Bodies", 5, BODY_COUNT), ChildOf(*scene)));
+    // One row in a Statistics section, between Entities (0) and View (10).
+    commands.spawn((DebugRow::diagnostic("Bodies", 5, BODY_COUNT), ChildOf(*scene)));
 }
 
-// Run once per panel with its host camera; `None` hides the row.
-fn loaded_tiles(_host: In<Entity>, tiles: Query<(), With<Tile>>) -> Option<StatsCells> {
-    Some(StatsCells::one(tiles.iter().count().to_string()))
+// Run once per overlay with its host camera; `None` hides the row.
+fn loaded_tiles(_host: In<Entity>, tiles: Query<(), With<Tile>>) -> Option<DebugCells> {
+    Some(DebugCells::one(tiles.iter().count().to_string()))
 }
 ```
 
-- Sections sort by `order` under the root, rows by `order` in their section; ties keep child
-  order. A section spawned without a parent is put under the root. Despawn a row or section to
-  remove it; a row owns its system, which is unregistered with it. Edits to the components,
-  reparenting and child reorders show at the next refresh.
+- Panes sort by side, then `order`; sections by `order` in their pane, rows by `order` in their
+  section; ties keep child order. A pane spawned without a parent is put under the root.
+  Despawn a row, section or pane to remove it; a row owns its system, which is unregistered with
+  it. Edits to the components, reparenting and child reorders show at the next refresh.
 - A system row returns one cell per value column (one without a header). A different count is
   joined into the last column, with one warning. A system that fails is hidden with one
   warning; one skipped by its parameters (`Single` with no match) is hidden silently. A
-  section whose rows are all hidden is hidden.
+  section whose rows are all hidden is hidden, and so is a pane whose sections all are.
 - A diagnostic row shows the diagnostic's latest value and suffix, hidden while it is missing,
   disabled or unmeasured.
-- A row outside a section under the root is not shown and warns once.
+- A pane not under the root, a section not in a pane, and a row not in a section are not shown
+  and warn once.
+- Rows that format values gathered elsewhere gather them in `DebugOverlaySystems::Gather`
+  (`Update`), which runs right before the rows are read and only then.
 - The components are not reflected (a row holds a boxed system), so `world_spawn_entity` cannot
-  add rows. The example game adds an "Example" section and a "Frames" row in the Scene section
-  (`example_game_lib/src/stats.rs`).
+  add rows. The example game adds an "Example" pane on the left and a "Frames" row in the
+  Scene section (`example_game_lib/src/stats.rs`).
 
-Values cover the last 120 frames, refreshed four times a second. A row whose value has no
-source, such as the GPU row without `TIMESTAMP_QUERY`, is hidden. Nothing like Unity's batches,
-triangles or SetPass calls is measured here, so none is shown. Clicks pass through the panel.
+Statistics values cover the last 120 frames. The overlay refreshes four times a second. A row
+whose value has no source, such as the GPU row without `TIMESTAMP_QUERY`, is hidden. Nothing
+like Unity's batches, triangles or SetPass calls is measured here, so none is shown. Clicks pass
+through the overlay.
 
-The panel is real UI, so `screenshot_capture` and `video_record` show it. Capture sequences with
-`overlays: false` hide it. It costs a little, and samples taken while it is on carry
-`stats_panel_on`.
+The overlay is real UI, so `screenshot_capture` and `video_record` show it. Capture sequences
+with `overlays: false` hide it. It costs a little, and samples taken while it is on carry
+`debug_overlay_on`.
 
-The panel is drawn with `bevy::feathers`. `EnginePlugins` adds `FeathersCorePlugin` as a group
-member, and `PerfPlugin` inserts the dark theme only when `UiTheme` is empty; its colours are the theme tokens
-`ename.stats.bg` and `ename.stats.header.bg`. Consequences for game code:
+The panes are drawn with `bevy::feathers`. `EnginePlugins` adds `FeathersCorePlugin` as a group
+member, and `DebugOverlayPlugin` inserts the dark theme only when `UiTheme` is empty; its colours
+are the theme tokens `ename.debug_overlay.bg` and `ename.debug_overlay.header.bg`. Consequences
+for game code:
 
 - A game that wants feathers controls adds `TabNavigationPlugin` itself. Adding `FeathersPlugins`
   after `EnginePlugins` panics on the duplicate plugin.
@@ -1093,7 +1109,7 @@ file, wait for the reload's log line before listing: the file watcher runs after
 ## Debug switches
 
 A debug switch is a named toggle or mode for debugging, performance analysis or modding:
-`overlay.physics`, `overlay.grids`, `overlay.stats` (the statistics panel, see "Measuring
+`overlay.physics`, `overlay.grids`, `overlay.debug` (the debug overlay, see "Measuring
 performance"), `camera.freeze_origin`, `diagnostics.log`, and whatever a game crate registers. Set them by name; never with ydotool, a key press or `world_mutate_resources`.
 
 - `debug_list` returns every switch with its `category`, `value`, `allowed` values,

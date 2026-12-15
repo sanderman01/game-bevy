@@ -13,10 +13,11 @@ use bevy::{
 };
 
 use super::{
-    PerfDemand, PerfDemandHolder, PerfFrame, PerfOverlay,
+    PerfDemand, PerfDemandHolder, PerfFrame,
     gpu_timer::{CpuFrame, GpuFrame, RenderRecord},
-    panel::PANEL_FRAMES,
+    statistics::PANEL_FRAMES,
 };
+use crate::debug_overlay::DebugOverlays;
 
 /// Records are kept at least this long.
 const MIN_RECORD_AGE: Duration = Duration::from_secs(1);
@@ -190,7 +191,7 @@ pub(super) fn collect_records(
     mut receiver: ResMut<RecordReceiver>,
     frame: Res<PerfFrame>,
     ages: Query<&PerfRecordAge>,
-    overlay: Res<PerfOverlay>,
+    overlay: Res<DebugOverlays>,
 ) {
     let now = Instant::now();
     while let Ok(record) = receiver.0.get().try_recv() {
@@ -201,7 +202,7 @@ pub(super) fn collect_records(
         .map(|age| age.0)
         .fold(MIN_RECORD_AGE, Duration::max);
     // The panel needs its last frames however slow they came.
-    if overlay.stats
+    if overlay.debug
         && let Some(oldest) = records
             .main
             .get(records.main.len().saturating_sub(PANEL_FRAMES))
@@ -215,12 +216,12 @@ pub(super) fn collect_records(
 /// what the render world sent before is dropped.
 pub(super) fn update_demand(
     holders: Query<(), With<PerfDemandHolder>>,
-    overlay: Res<PerfOverlay>,
+    overlay: Res<DebugOverlays>,
     mut demand: ResMut<PerfDemand>,
     mut records: ResMut<PerfRecords>,
     mut receiver: ResMut<RecordReceiver>,
 ) {
-    let on = overlay.stats || !holders.is_empty();
+    let on = overlay.debug || !holders.is_empty();
     if demand.on == on {
         return;
     }

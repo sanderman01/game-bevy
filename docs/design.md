@@ -28,7 +28,7 @@ acting on it.
 - [Video capture](design/video-capture.md). Why recording pipes raw frames to an `ffmpeg`
   process, how a duration is written, and when a recording ends early.
 - [Performance sampling](design/perf-sampling.md). How frame, CPU and GPU time per camera are
-  measured and attributed, how noise and machine load are reported, and the statistics panel.
+  measured and attributed, how noise and machine load are reported, and the debug overlay with its Statistics pane.
 - [Floating origin](design/floating-origin.md). Who holds big_space's `FloatingOrigin`, and why the
   engine elects it rather than the stage file naming it.
 - [Input is intent](#input-is-intent)
@@ -76,9 +76,10 @@ group is, in this project, big_space's -- which is why the editor's own pointer-
 into `EditorGizmos`. Anything new that draws gizmos needs its own group too, or it disappears with
 the grid overlay.
 
-`overlay.stats` is the third overlay switch, a field of `ename_engine::perf::PerfOverlay`. It is
-not a gizmo: it spawns a bevy_ui statistics panel per view, and despawns it when off. See
-[perf-sampling.md](design/perf-sampling.md#statistics-panel).
+`overlay.debug` (`F3`) is the third overlay switch, the `debug` field of `DebugOverlays`. It is
+not a gizmo: it spawns a bevy_ui debug overlay per view, columns of panes down both sides that
+game code adds to, and despawns it when off. The Statistics pane is one of them. See
+[perf-sampling.md](design/perf-sampling.md#debug-overlay-and-statistics-pane).
 
 ## Bevy dependencies
 

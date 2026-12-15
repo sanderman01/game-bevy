@@ -1,17 +1,17 @@
 //! Performance sampling: frame, CPU and GPU times per camera, summarized against run-to-run noise.
 //!
 //! Timing runs only while something demands it: an entity with [`PerfDemandHolder`] (a perf job's
-//! work entity) or the statistics panel. Off, only the two main-schedule markers and the
+//! work entity) or the debug overlay, whose Statistics pane shows it. Off, only the two main-schedule markers and the
 //! render world's extraction check run.
 
 mod compare;
 mod gpu_timer;
 mod load;
-mod panel;
 mod passes;
 mod records;
 mod report;
 mod sample;
+mod statistics;
 mod stats;
 
 #[cfg(test)]
@@ -21,11 +21,7 @@ use std::{borrow::Cow, sync::mpsc::channel};
 
 use bevy::{diagnostic::DiagnosticPath, prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
 
-pub use panel::{
-    PerfOverlay, StatsCells, StatsContent, StatsFpsSection, StatsPanelHost, StatsPanelOf,
-    StatsPanels, StatsRow, StatsRowSource, StatsRowSystem, StatsSceneSection, StatsSection,
-    StatsTimingSection,
-};
+pub use statistics::{StatisticsPane, StatsFpsSection, StatsSceneSection, StatsTimingSection};
 
 use gpu_timer::TimestampSupport;
 use records::{PerfCounters, RecordReceiver};
@@ -91,8 +87,7 @@ fn advance_frame(mut frame: ResMut<PerfFrame>) {
 }
 
 /// The engine's perf timing: [`PerfFrame`], the render world's GPU timer, the frame records,
-/// [`PerfViewLabel`] and the `overlay.stats` statistics panel, drawn with feathers when
-/// `FeathersCorePlugin` is added. In `EnginePlugins`, so editor and release builds both have it.
+/// [`PerfViewLabel`] and the debug overlay's Statistics pane. Needs `DebugOverlayPlugin`. In `EnginePlugins`, so editor and release builds both have it.
 pub struct PerfPlugin;
 
 impl Plugin for PerfPlugin {
@@ -101,7 +96,7 @@ impl Plugin for PerfPlugin {
         let support = TimestampSupport::default();
         gpu_timer::build(app, sender, support.clone());
         records::build(app);
-        panel::build(app);
+        statistics::build(app);
         app.register_type::<PerfViewLabel>()
             .register_type::<PerfDemandHolder>()
             .init_resource::<PerfDemand>()
@@ -124,7 +119,6 @@ impl Plugin for PerfPlugin {
 
     fn finish(&self, app: &mut App) {
         records::finish(app);
-        panel::finish(app);
     }
 }
 

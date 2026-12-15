@@ -16,8 +16,8 @@ use ename_engine::bigspace::{
     set_origin_frozen,
 };
 use ename_engine::camera::MainCameraFilter;
+use ename_engine::debug_overlay::DebugOverlayHost;
 use ename_engine::debug_switch::{DebugSwitchAppExt, DebugSwitchSpec};
-use ename_engine::perf::StatsPanelHost;
 use ename_engine::stage::{StageId, StageMember, StageOpened, WorldLoaded};
 
 use crate::panels::{ActiveViewport, UiState};
@@ -460,7 +460,7 @@ fn spawn_editor_camera(mut commands: Commands, settings: Res<EditorCameraSetting
             ..default()
         }),
         spawn_transform,
-        StatsPanelHost,
+        DebugOverlayHost,
         Name::new("Editor Camera"),
     ));
 }

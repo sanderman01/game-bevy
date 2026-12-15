@@ -1,12 +1,22 @@
-//! The panel's own rows: FPS, the timing rows, Entities and View, as ordinary content.
+//! The debug overlay's Statistics pane: FPS, the timing rows, Entities and View, as ordinary
+//! debug overlay content.
 
 use bevy::prelude::*;
 
-use super::{
-    PANEL_FRAMES,
-    content::{StatsCells, StatsRow, StatsSection, content_root},
+use crate::{
+    debug_overlay::{
+        DebugCells, DebugOverlaySystems, DebugPane, DebugPaneSide, DebugRow, DebugSection,
+        content_root,
+    },
+    perf::{records::PerfRecords, stats::Summary},
 };
-use crate::perf::{records::PerfRecords, stats::Summary};
+
+/// How many of the newest frames the built-in values cover.
+pub(super) const PANEL_FRAMES: usize = 120;
+
+/// The built-in Statistics pane, top of the right side (order 0), holding the sections below.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct StatisticsPane;
 
 /// The built-in section holding the FPS row (order 0).
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -60,7 +70,8 @@ fn last_frames(values: impl DoubleEndedIterator<Item = f64>) -> Vec<f64> {
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<PanelSummary>()
-        .add_systems(PreStartup, spawn_builtin_content);
+        .add_systems(PreStartup, spawn_statistics_pane)
+        .add_systems(Update, update_summary.in_set(DebugOverlaySystems::Gather));
 }
 
 pub(super) fn update_summary(world: &mut World) {
@@ -70,68 +81,75 @@ pub(super) fn update_summary(world: &mut World) {
     }
 }
 
-fn spawn_builtin_content(world: &mut World) {
+fn spawn_statistics_pane(world: &mut World) {
     let root = content_root(world);
+    let pane = world
+        .spawn((
+            DebugPane::new("Statistics", DebugPaneSide::Right, 0),
+            StatisticsPane,
+            ChildOf(root),
+        ))
+        .id();
     world.spawn((
         Name::new("FPS"),
-        StatsSection::new(0),
+        DebugSection::new(0),
         StatsFpsSection,
-        ChildOf(root),
-        children![StatsRow::system("FPS", 0, fps_cells)],
+        ChildOf(pane),
+        children![DebugRow::system("FPS", 0, fps_cells)],
     ));
     world.spawn((
         Name::new("Timing"),
-        StatsSection::new(10).with_header(["ms", "median", "max"]),
+        DebugSection::new(10).with_header(["ms", "median", "max"]),
         StatsTimingSection,
-        ChildOf(root),
+        ChildOf(pane),
         children![
-            StatsRow::system("Frame", 0, frame_cells),
-            StatsRow::system("CPU", 10, cpu_cells),
-            StatsRow::system("GPU", 20, gpu_cells),
+            DebugRow::system("Frame", 0, frame_cells),
+            DebugRow::system("CPU", 10, cpu_cells),
+            DebugRow::system("GPU", 20, gpu_cells),
         ],
     ));
     world.spawn((
         Name::new("Scene"),
-        StatsSection::new(20),
+        DebugSection::new(20),
         StatsSceneSection,
-        ChildOf(root),
+        ChildOf(pane),
         children![
-            StatsRow::system("Entities", 0, entity_cells),
-            StatsRow::system("View", 10, view_cells),
+            DebugRow::system("Entities", 0, entity_cells),
+            DebugRow::system("View", 10, view_cells),
         ],
     ));
 }
 
-fn fps_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<StatsCells> {
+fn fps_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<DebugCells> {
     summary
         .fps
-        .map(|fps| StatsCells::one(format!("{}", fps.trunc())))
+        .map(|fps| DebugCells::one(format!("{}", fps.trunc())))
 }
 
-fn timing_cells(summary: Option<Summary>) -> Option<StatsCells> {
-    summary.map(|s| StatsCells::from([format!("{:.2}", s.median), format!("{:.2}", s.max)]))
+fn timing_cells(summary: Option<Summary>) -> Option<DebugCells> {
+    summary.map(|s| DebugCells::from([format!("{:.2}", s.median), format!("{:.2}", s.max)]))
 }
 
-fn frame_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<StatsCells> {
+fn frame_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<DebugCells> {
     timing_cells(summary.frame_ms)
 }
 
-fn cpu_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<StatsCells> {
+fn cpu_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<DebugCells> {
     timing_cells(summary.cpu_main_ms)
 }
 
 /// Absent without `TIMESTAMP_QUERY`, which hides the row.
-fn gpu_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<StatsCells> {
+fn gpu_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<DebugCells> {
     timing_cells(summary.gpu_ms)
 }
 
-fn entity_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<StatsCells> {
+fn entity_cells(_host: In<Entity>, summary: Res<PanelSummary>) -> Option<DebugCells> {
     summary
         .entities
-        .map(|count| StatsCells::one(format!("{count:.0}")))
+        .map(|count| DebugCells::one(format!("{count:.0}")))
 }
 
-fn view_cells(In(host): In<Entity>, cameras: Query<&Camera>) -> Option<StatsCells> {
+fn view_cells(In(host): In<Entity>, cameras: Query<&Camera>) -> Option<DebugCells> {
     let size = cameras.get(host).ok()?.physical_viewport_size()?;
-    Some(StatsCells::one(format!("{} × {}", size.x, size.y)))
+    Some(DebugCells::one(format!("{} × {}", size.x, size.y)))
 }

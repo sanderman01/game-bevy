@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    PerfFrame, PerfOverlay, PerfViewLabel,
+    PerfFrame, PerfViewLabel,
     gpu_timer::{GpuTiming, TimestampSupport, Timestamps, ViewTime, view_label},
     load::{Load, LoadSnapshot},
     passes::{PassRecords, PassWarning},
@@ -40,6 +40,7 @@ use crate::{
         Call, CommandAppExt, CommandError, CommandSpec, JobCancelRequested, JobHandle, JobWork,
         Jobs, Length, OnCancel, parse_timecode,
     },
+    debug_overlay::DebugOverlays,
     display::{DisplayMode, DisplayState},
     wait::{Activity, SettleGate, SettleParams, SettleTimedOut, Settled, WaitSystems},
 };
@@ -488,7 +489,7 @@ struct ViewState<'w, 's> {
     main_camera: Query<'w, 's, Entity, MainCameraFilter>,
     monitors: Query<'w, 's, (&'static Monitor, Has<PrimaryMonitor>)>,
     occlusion: Res<'w, WindowOcclusion>,
-    overlay: Res<'w, PerfOverlay>,
+    overlay: Res<'w, DebugOverlays>,
     display: Option<Res<'w, DisplayState>>,
     notes: Option<Res<'w, super::PerfNotes>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -804,10 +805,10 @@ fn observe_frame(context: &mut Context, view: &ViewState) {
             "the window was occluded or minimized, and the compositor may throttle its frames",
         );
     }
-    if view.overlay.stats {
+    if view.overlay.debug {
         context.warnings.add(
-            "stats_panel_on",
-            "the statistics panel (`overlay.stats`) was on; its UI and text cost is in the numbers",
+            "debug_overlay_on",
+            "the debug overlay (`overlay.debug`) was on; its UI and text cost is in the numbers",
         );
     }
     if let Some(notes) = &view.notes {

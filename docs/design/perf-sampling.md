@@ -6,7 +6,8 @@ Part of the [design record](../design.md). How an agent uses it is in
 Agents used to measure by scraping `diagnostics.log` lines with awk and sleeping 20 to 45 s per
 run. Pass names with spaces broke the fields, one-off hitches set the max, and nobody noticed a
 cargo build running beside the benchmark. A round took 25 to 35 minutes. `ename_engine::perf`
-replaces that with two job commands, `perf.sample` and `perf.compare`, and a statistics panel.
+replaces that with two job commands, `perf.sample` and `perf.compare`, and a Statistics pane in
+the debug overlay.
 
 ## Decisions
 
@@ -48,7 +49,7 @@ replaces that with two job commands, `perf.sample` and `perf.compare`, and a sta
    frame median must stop drifting, then warm-up frames are dropped.
 10. **Bad conditions warn, they do not fail.** Machine load (other processes' CPU through
     `sysinfo`, GPU through Linux DRM fdinfo, one per-OS `GpuSnapshot` with no trait), vsync, an
-    occluded window, the panel on, a video recording. The agent decides. A part the platform
+    occluded window, the debug overlay on, a video recording. The agent decides. A part the platform
     cannot read is `null`, never 0. Windows has no GPU arm until a Windows machine can test the
     PDH counter.
 11. **`vsync_capped` under any present mode.** A compositor caps a window under `Immediate` too,
@@ -64,43 +65,54 @@ replaces that with two job commands, `perf.sample` and `perf.compare`, and a sta
     judged on the rounded numbers the result shows. `restore` starts its job commands and does
     not wait for them, since the compare is already ending.
 14. **Timing runs only on demand**, derived each frame: a perf job's work entity holds
-    `PerfDemandHolder`, or `overlay.stats` is on. Off, there is no wrapper, no query and no record.
+    `PerfDemandHolder`, or `overlay.debug` is on. Off, there is no wrapper, no query and no record.
 15. **Two plugins.** `PerfPlugin` is in `EnginePlugins` (editor and release): timer, records,
-    labels, counters and the panel. `PerfCommandsPlugin` is editor-only: the commands, pass
+    labels, counters and the Statistics pane, which needs `DebugOverlayPlugin`. `PerfCommandsPlugin` is editor-only: the commands, pass
     grouping and load. Neither adds `RenderDiagnosticsPlugin`, which the editor owns (a second add
     panics); without it `passes` is `"unavailable"`.
 
-## Statistics panel
+## Debug overlay and Statistics pane
 
-A feathers pane per host camera, top right of its viewport, behind `overlay.stats` (`F3`). Bevy UI
-rather than egui, so it works in release builds and lands in captures as the user sees it. It reads
-the same `PerfRecords` as `perf.sample`.
+The debug overlay (`ename_engine::debug_overlay`, behind `overlay.debug`, `F3`) is, per host
+camera, two columns of feathers panes, down the left and the right of its viewport; panes on one
+side stack top to bottom. The Statistics pane, top right, is `perf`'s, and reads the same
+`PerfRecords` as `perf.sample`. Bevy UI rather than egui, so it works in release builds and lands
+in captures as the user sees it.
 
-- Rows exist only for values the engine measures; a row whose source is missing is hidden, never
+- Statistics rows exist only for values the engine measures; a row whose source is missing is hidden, never
   "n/a". Unity's batches, triangles and SetPass counts have no source here.
-- One panel per host camera, looked up by camera entity, related by `StatsPanelOf` /
-  `StatsPanels` with `linked_spawn`. Neither is reflected, so a saved stage never contains a panel.
-- Every panel node is `Pickable::IGNORE`; bevy_ui treats a node without `Pickable` as blocking.
-- The Game View image target uses the window's scale factor, so the panel has the same physical
+- One overlay root per host camera, looked up by camera entity, related by `DebugOverlayOf` /
+  `DebugOverlayRoots` with `linked_spawn`. Neither is reflected, so a saved stage never contains
+  an overlay. The root and its two columns are plain nodes spawned with it; panes are built into
+  them synchronously on a layout change.
+- Every overlay node is `Pickable::IGNORE`; bevy_ui treats a node without `Pickable` as blocking.
+- The Game View image target uses the window's scale factor, so the overlay has the same physical
   size in both views.
 - `FeathersCorePlugin` is an `EnginePlugins` member so a game can replace it. Its cursor plugin
   rewrites `CursorIcon` from `DefaultCursor` every frame, so the editor copies egui's cursor into
-  `DefaultCursor`. `TabNavigationPlugin` is left out: the panel is read only, and it warns on
+  `DefaultCursor`. `TabNavigationPlugin` is left out: the overlay is read only, and it warns on
   every Tab press in a window with no `TabGroup`.
-- Panel colours are our own theme tokens, `ename.stats.bg` and `ename.stats.header.bg`, derived
-  from the theme's pane colours, so the pane can be translucent.
-- **Extensible content.** What the panel shows is entities: `StatsSection`s under one
-  `StatsContent` root, `StatsRow`s under sections. Content outlives the panels (one per host,
-  despawned with the switch), and other code adds or removes rows by spawning and despawning.
-  The built-in rows use the same mechanism. A system row's system is boxed in the row and
-  registered on first refresh as a tracked `SystemHandle`, so despawning the row unregisters it.
-  Each refresh compares a sorted layout key against the one each panel was built from and
-  rebuilds that panel's body on a difference; observers would miss field edits, reparenting and
-  child swaps. Each section is one CSS grid, so value columns line up without padded strings.
-  `title` and `header` are `Option` fields, not marker components: they are parts of one
-  presentation value, not states of the entity. Built-in sections are found by marker
-  components, not a resource of entity ids that could go stale. The refresh is exclusive, since
-  row systems run through `run_system_with` and return their cells.
+- Pane colours are our own theme tokens, `ename.debug_overlay.bg` and
+  `ename.debug_overlay.header.bg`, derived from the theme's pane colours, so panes can be
+  translucent.
+- **Extensible content.** What the overlay shows is entities: `DebugPane`s under one
+  `DebugOverlayContent` root, `DebugSection`s under panes, `DebugRow`s under sections. Content
+  outlives the overlays (one per host, despawned with the switch), and other code adds or removes
+  panes and rows by spawning and despawning. The Statistics pane uses the same mechanism. A
+  system row's system is boxed in the row and registered on first refresh as a tracked
+  `SystemHandle`, so despawning the row unregisters it. Each refresh compares a sorted layout key
+  against the one each overlay was built from and rebuilds that overlay's panes on a difference;
+  observers would miss field edits, reparenting and child swaps. Each section is one CSS grid, so
+  value columns line up without padded strings. `title` and `header` are `Option` fields, not
+  marker components: they are parts of one presentation value, not states of the entity.
+  Built-in panes and sections are found by marker components, not a resource of entity ids that
+  could go stale. A section must be in a pane: no default pane, so there is one placement rule.
+  The refresh is exclusive, since row systems run through `run_system_with` and return their
+  cells.
+- **Gather before refresh.** `DebugOverlaySystems::Gather` and `Refresh` are children of one set
+  that holds the run condition (shown, and a 250 ms real timer or a new root). Bevy evaluates a
+  set's condition once per schedule run, so code that samples values for its rows in `Gather`
+  runs exactly when the rows are read, never against a timer of its own.
 
 ## Measured overhead
 
@@ -112,7 +124,8 @@ hides changes this small. Noise is the range of the five run medians.
   between. GPU 0.93 and 0.94 ms against 0.86 ms per frame: +0.07 to 0.08 ms, noise 0.01, about
   8 % of this scene's GPU time. Frame 9.97 and 10.12 ms against 9.64 ms: +0.3 to 0.5 ms, noise
   0.2, all of it in `render_wall_ms`; `cpu_main_ms` did not move.
-- **The statistics panel** (`perf.compare`, `overlay.stats` false against true, 2 rounds, one
+- **The statistics panel** (measured before the debug overlay replaced it; `perf.compare`,
+  `overlay.stats` false against true, 2 rounds, one
   panel since only the Game View host is active): frame +0.25 ms (noise 0.13), `cpu_main_ms`
   +0.20 (0.08), `render_wall_ms` +0.21 (0.11), GPU +0.02 ms (0.00). Both arms hold timing
   demand, so this is the panel's UI and text cost alone, not the timer's.
