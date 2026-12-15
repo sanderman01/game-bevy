@@ -1,0 +1,21 @@
+ename_engine/src/debug_overlay/panes.rs
+  s_49235a54782649::t_26243d559a7da4 112,115-117,321-322,330-333,381,390-406,476
+ename_engine/src/lib.rs
+  s_49235a54782649::t_1237cb61132986 249-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f0bcd0f7cfb5f4bc94354324700f74d6d72291e8",
+  "prompts": {},
+  "sessions": {
+    "s_49235a54782649": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "17862ebb-fc3b-4fc8-ad7f-d43738fcf218",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
