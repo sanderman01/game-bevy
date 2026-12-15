@@ -246,7 +246,8 @@ impl PluginGroup for EnginePlugins {
             .add(asset_info::AssetInfoPlugin)
             .add(wait::WaitPlugin)
             .add(capture::CapturePlugin)
-            // A member, so a game can disable or replace it; `PerfPlugin` draws its panel with it.
+            // A member, so a game can disable or replace it; `DebugOverlayPlugin` draws its panes
+            // with it.
             .add(bevy::feathers::FeathersCorePlugin)
             .add(perf::PerfPlugin);
         #[cfg(not(target_arch = "wasm32"))]

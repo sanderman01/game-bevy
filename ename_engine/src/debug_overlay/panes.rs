@@ -109,9 +109,11 @@ struct BuiltPanes {
 #[derive(Clone, Debug)]
 struct BuiltPane {
     node: Entity,
-    /// Per section: its grid node, and per row the label and value cells.
-    sections: Vec<(Entity, Vec<Vec<Entity>>)>,
+    sections: BuiltSections,
 }
+
+/// Per section: its grid node, and per row the label and value cells.
+type BuiltSections = Vec<(Entity, Vec<Vec<Entity>>)>;
 
 pub(super) fn build(app: &mut App) {
     content::build(app);
@@ -316,6 +318,8 @@ fn sync_panes(world: &mut World, root: Entity, layout: &Layout, values: &DebugOv
             match build_pane(world, columns.of(pane.side), pane) {
                 Ok(built) => panes.push(built),
                 Err(error) => {
+                    // Logged once: an empty build of this layout is kept, so it is not retried
+                    // until the layout changes.
                     warn!(
                         "Debug overlay {root}: could not build pane {:?}: {error}",
                         pane.title
@@ -323,6 +327,10 @@ fn sync_panes(world: &mut World, root: Entity, layout: &Layout, values: &DebugOv
                     for built in panes {
                         world.entity_mut(built.node).despawn();
                     }
+                    world.entity_mut(root).insert(BuiltPanes {
+                        layout: layout.clone(),
+                        panes: Vec::new(),
+                    });
                     return;
                 }
             }
@@ -370,16 +378,32 @@ fn set_display(world: &mut World, node: Entity, display: Option<Display>) {
 }
 
 /// Spawns one feathers pane at the end of `column`, with one grid per section, all hidden until
-/// valued.
+/// valued. Nothing is left behind when it fails.
 fn build_pane(
     world: &mut World,
     column: Entity,
     layout: &PaneLayout,
 ) -> Result<BuiltPane, SpawnSceneError> {
-    let title = layout.title.to_string();
     let mut pane = world.spawn_scene(bsn! { @pane() Node { display: Display::None } })?;
     pane.insert((Pickable::IGNORE, ChildOf(column)));
     let node = pane.id();
+    let sections = fill_pane(world, node, layout);
+    if sections.is_err() {
+        world.entity_mut(node).despawn();
+    }
+    Ok(BuiltPane {
+        node,
+        sections: sections?,
+    })
+}
+
+/// The header and body of the pane `node`; per section its grid node and row cells.
+fn fill_pane(
+    world: &mut World,
+    node: Entity,
+    layout: &PaneLayout,
+) -> Result<BuiltSections, SpawnSceneError> {
+    let title = layout.title.to_string();
     let mut header = world.spawn_scene(bsn! {
         @pane_header()
         Node { min_height: px(24), padding: px(4) }
@@ -449,7 +473,7 @@ fn build_pane(
         }
         sections.push((grid, rows));
     }
-    Ok(BuiltPane { node, sections })
+    Ok(sections)
 }
 
 fn spawn_cell(
