@@ -1,0 +1,24 @@
+docs/agent-tools.md
+  s_69b5fad6b8a405::t_5ed2d42d2ac936 932-935
+ename_engine/src/perf/transforms.rs
+  s_69b5fad6b8a405::t_7811727bd042b0 1-3
+  s_69b5fad6b8a405::t_b9eaa585644794 39,44-48,50-51
+ename_engine/src/perf/mod.rs
+  s_69b5fad6b8a405::t_cf76a13a683768 4-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2dbd27948207f4235dff77177a44c9291e6d16ad",
+  "prompts": {},
+  "sessions": {
+    "s_69b5fad6b8a405": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bd4118b8-ad62-46a5-841d-787979f68619",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
