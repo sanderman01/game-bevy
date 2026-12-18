@@ -926,6 +926,11 @@ spawns in groups, such as cubemap faces, so they report as one view; it is refle
 can insert one with `world_insert_component`. Call `app.register_perf_counter(path)` for a
 diagnostic it already records, and the value appears in `counters` and as a panel row.
 
+The engine registers three of its own: `transforms/changed_local`, `transforms/changed_global`
+and `transforms/changed_global_meshes`, the entities whose `Transform`, `GlobalTransform`, or
+`GlobalTransform` with a `Mesh3d` changed that frame. Everything change-driven downstream
+(physics sync, AABB refits, mesh extraction) scales with them.
+
 `gpu_ms` runs from the end of `RenderGraphSystems::Begin` to just before `Submit`. A game crate
 that adds systems to the root `RenderGraph` schedule must put them in `RenderGraphSystems::Render`,
 or their GPU work may fall outside the total. Work submitted outside the graph (screenshot and

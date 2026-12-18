@@ -1,8 +1,8 @@
 //! Performance sampling: frame, CPU and GPU times per camera, summarized against run-to-run noise.
 //!
 //! Timing runs only while something demands it: an entity with [`PerfDemandHolder`] (a perf job's
-//! work entity) or the debug overlay, whose Statistics pane shows it. Off, only the two main-schedule markers and the
-//! render world's extraction check run.
+//! work entity) or the debug overlay, whose Statistics pane shows it. Off, only the two main-schedule markers, the
+//! changed-transform counter's early return and the render world's extraction check run.
 
 mod compare;
 mod gpu_timer;
@@ -13,6 +13,7 @@ mod report;
 mod sample;
 mod statistics;
 mod stats;
+mod transforms;
 
 #[cfg(test)]
 mod tests;
@@ -97,6 +98,7 @@ impl Plugin for PerfPlugin {
         gpu_timer::build(app, sender, support.clone());
         records::build(app);
         statistics::build(app);
+        transforms::build(app);
         app.register_type::<PerfViewLabel>()
             .register_type::<PerfDemandHolder>()
             .init_resource::<PerfDemand>()
