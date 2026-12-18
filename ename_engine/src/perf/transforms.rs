@@ -1,6 +1,6 @@
-//! Perf counters of how many `Transform`s and `GlobalTransform`s changed this frame, the input
-//! to everything downstream that is change-driven: propagation, avian's `transform_to_position`
-//! and AABB refits, and the render world's mesh extraction.
+//! Perf counters of how many `Transform`s and `GlobalTransform`s changed this frame. Changed
+//! `Transform`s drive propagation; changed `GlobalTransform`s drive avian's
+//! `transform_to_position` and AABB refits, and the render world's mesh extraction.
 
 use bevy::{
     diagnostic::{Diagnostic, DiagnosticPath, Diagnostics, RegisterDiagnostic},
@@ -36,13 +36,17 @@ fn count_changed_transforms(
     demand: Res<PerfDemand>,
     mut diagnostics: Diagnostics,
     locals: Query<(), Changed<Transform>>,
-    globals: Query<(), Changed<GlobalTransform>>,
-    meshes: Query<(), (Changed<GlobalTransform>, With<Mesh3d>)>,
+    globals: Query<Has<Mesh3d>, Changed<GlobalTransform>>,
 ) {
     if !demand.on() {
         return;
     }
+    let (mut changed, mut meshes) = (0usize, 0usize);
+    for has_mesh in &globals {
+        changed += 1;
+        meshes += usize::from(has_mesh);
+    }
     diagnostics.add_measurement(&CHANGED_LOCAL, || locals.iter().count() as f64);
-    diagnostics.add_measurement(&CHANGED_GLOBAL, || globals.iter().count() as f64);
-    diagnostics.add_measurement(&CHANGED_GLOBAL_MESHES, || meshes.iter().count() as f64);
+    diagnostics.add_measurement(&CHANGED_GLOBAL, || changed as f64);
+    diagnostics.add_measurement(&CHANGED_GLOBAL_MESHES, || meshes as f64);
 }

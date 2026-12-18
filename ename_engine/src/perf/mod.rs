@@ -1,8 +1,9 @@
 //! Performance sampling: frame, CPU and GPU times per camera, summarized against run-to-run noise.
 //!
 //! Timing runs only while something demands it: an entity with [`PerfDemandHolder`] (a perf job's
-//! work entity) or the debug overlay, whose Statistics pane shows it. Off, only the two main-schedule markers, the
-//! changed-transform counter's early return and the render world's extraction check run.
+//! work entity) or the debug overlay, whose Statistics pane shows it. Off, only the two
+//! main-schedule markers, the changed-transform counter's early return and the render world's
+//! extraction check run.
 
 mod compare;
 mod gpu_timer;

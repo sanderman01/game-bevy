@@ -929,7 +929,10 @@ diagnostic it already records, and the value appears in `counters` and as a pane
 The engine registers three of its own: `transforms/changed_local`, `transforms/changed_global`
 and `transforms/changed_global_meshes`, the entities whose `Transform`, `GlobalTransform`, or
 `GlobalTransform` with a `Mesh3d` changed that frame. Everything change-driven downstream
-(physics sync, AABB refits, mesh extraction) scales with them.
+(physics sync, AABB refits, mesh extraction) scales with them. A newly added component counts
+as changed, so spawn and stage-load frames spike. The floating origin entering a new cell
+rewrites every `GlobalTransform` in its grid once; that frame shows in the counter's `max`, not
+its median.
 
 `gpu_ms` runs from the end of `RenderGraphSystems::Begin` to just before `Submit`. A game crate
 that adds systems to the root `RenderGraph` schedule must put them in `RenderGraphSystems::Render`,
