@@ -159,17 +159,15 @@ impl EnginePlugins {
     }
 }
 
-/// big_space's plugins. Hierarchy validation and the grid gizmos' spatial hashing cost
-/// main-thread time every frame, so they come only with the `big_space_debug` feature.
+// big_space's plugins. Hierarchy validation and the grid gizmos' spatial hashing cost
+// main-thread time every frame, so they come only with the `big_space_debug` feature.
 #[cfg(feature = "big_space_debug")]
 fn big_space_plugins() -> PluginGroupBuilder {
-    // No longer bundled with BigSpaceDefaultPlugins as of big_space 0.13.
     BigSpaceDefaultPlugins
         .build()
         .add_group(big_space::plugin::BigSpaceDebugPlugins::default())
 }
 
-/// big_space's plugins, without hierarchy validation and the grid gizmos.
 #[cfg(not(feature = "big_space_debug"))]
 fn big_space_plugins() -> PluginGroupBuilder {
     use big_space::plugin::BigSpaceValidationPlugin;
@@ -296,10 +294,16 @@ mod tests {
     }
 
     #[test]
-    fn hierarchy_validation_comes_only_with_big_space_debug() {
+    fn big_space_debug_plugins_come_only_with_the_feature() {
+        let group = engine_in(&std::env::temp_dir()).build();
+        let debug = cfg!(feature = "big_space_debug");
         assert_eq!(
-            big_space_plugins().enabled::<big_space::plugin::BigSpaceValidationPlugin>(),
-            cfg!(feature = "big_space_debug")
+            group.enabled::<big_space::plugin::BigSpaceValidationPlugin>(),
+            debug
+        );
+        assert_eq!(
+            group.contains::<big_space::prelude::CellHashingPlugin<()>>(),
+            debug
         );
     }
 

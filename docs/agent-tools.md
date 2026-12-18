@@ -1114,9 +1114,14 @@ file, wait for the reload's log line before listing: the file watcher runs after
 ## Debug switches
 
 A debug switch is a named toggle or mode for debugging, performance analysis or modding:
-`overlay.physics`, `overlay.grids` (only with `ename_engine`'s `big_space_debug` feature),
+`overlay.physics`, `overlay.grids` (only with the `big_space_debug` feature, below),
 `overlay.debug` (the debug overlay, see "Measuring
 performance"), `camera.freeze_origin`, `diagnostics.log`, and whatever a game crate registers. Set them by name; never with ydotool, a key press or `world_mutate_resources`.
+
+big_space's per-frame hierarchy validation and the `overlay.grids` gizmos cost main-thread time,
+so they are built only with the `big_space_debug` feature: `game_start {"features":
+["big_space_debug"]}` for the editor, or `cargo dev-test --features ename_engine/big_space_debug`.
+Validation reports a broken grid hierarchy as an error in the log.
 
 - `debug_list` returns every switch with its `category`, `value`, `allowed` values,
   `launch_value`, key chords per build (`keys.editor`, `keys.release`) and description.

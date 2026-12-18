@@ -10,6 +10,8 @@ license.workspace = true
 default = ["dev"]
 # Development-only Bevy features. Must be off for a shipping build.
 dev = ["bevy/dynamic_linking", "bevy/dev"]
+# big_space's hierarchy validation and the `overlay.grids` gizmos; see `ename_engine`.
+big_space_debug = ["ename_editor/big_space_debug"]
 
 [dependencies]
 bevy = { workspace = true }
