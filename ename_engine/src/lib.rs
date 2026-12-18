@@ -42,7 +42,7 @@ use bevy::{
     app::PluginGroupBuilder, asset::AssetPlugin, gltf::GltfPlugin, log::LogPlugin, prelude::*,
     transform::TransformPlugin,
 };
-use big_space::plugin::{BigSpaceDebugPlugins, BigSpaceDefaultPlugins};
+use big_space::plugin::BigSpaceDefaultPlugins;
 use ename_asset_content::AssetContentPlugin;
 use std::path::PathBuf;
 
@@ -159,6 +159,30 @@ impl EnginePlugins {
     }
 }
 
+/// big_space's plugins. Hierarchy validation and the grid gizmos' spatial hashing cost
+/// main-thread time every frame, so they come only with the `big_space_debug` feature.
+#[cfg(feature = "big_space_debug")]
+fn big_space_plugins() -> PluginGroupBuilder {
+    // No longer bundled with BigSpaceDefaultPlugins as of big_space 0.13.
+    BigSpaceDefaultPlugins
+        .build()
+        .add_group(big_space::plugin::BigSpaceDebugPlugins::default())
+}
+
+/// big_space's plugins, without hierarchy validation and the grid gizmos.
+#[cfg(not(feature = "big_space_debug"))]
+fn big_space_plugins() -> PluginGroupBuilder {
+    use big_space::plugin::BigSpaceValidationPlugin;
+
+    let group = BigSpaceDefaultPlugins.build();
+    // big_space adds validation in every build with debug assertions.
+    if group.contains::<BigSpaceValidationPlugin>() {
+        group.disable::<BigSpaceValidationPlugin>()
+    } else {
+        group
+    }
+}
+
 impl PluginGroup for EnginePlugins {
     fn build(self) -> PluginGroupBuilder {
         let application_paths = self.application_paths();
@@ -223,9 +247,7 @@ impl PluginGroup for EnginePlugins {
             // `.set(StoragePlugin::with_backend(..))`.
             .add_after::<ApplicationPlugin>(storage)
             .disable::<TransformPlugin>()
-            .add_group(BigSpaceDefaultPlugins)
-            // No longer bundled with BigSpaceDefaultPlugins as of big_space 0.13.
-            .add_group(BigSpaceDebugPlugins::default())
+            .add_group(big_space_plugins())
             .add(bigspace::BigSpacePlugin)
             // After `DefaultPlugins`: its `finish` must follow the render plugin's.
             .add(texture::TextureLoadPlugin)
@@ -271,6 +293,14 @@ mod tests {
     fn engine_in(root: &std::path::Path) -> EnginePlugins {
         EnginePlugins::new(ORG, PROJECT)
             .with_application_paths(Paths::from_paths(root.join("data"), root.join("cache")))
+    }
+
+    #[test]
+    fn hierarchy_validation_comes_only_with_big_space_debug() {
+        assert_eq!(
+            big_space_plugins().enabled::<big_space::plugin::BigSpaceValidationPlugin>(),
+            cfg!(feature = "big_space_debug")
+        );
     }
 
     #[test]

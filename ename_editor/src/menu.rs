@@ -103,7 +103,8 @@ fn debug_overlay_items(ui: &mut egui::Ui, world: &mut World) {
         world,
         "overlay.grids",
         "Big Space Grid Gizmos",
-        "big_space's grid axes and the bounds of the cells around the origin.",
+        "big_space's grid axes and the bounds of the cells around the origin. Disabled without \
+         ename_engine's `big_space_debug` feature.",
     );
     switch_checkbox(
         ui,

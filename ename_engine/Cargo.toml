@@ -14,6 +14,9 @@ libc.workspace = true
 # `.zip` and `.tar` asset archives, mounted under the `Default` asset source.
 zip = ["ename_asset_content/zip"]
 tar = ["ename_asset_content/tar"]
+# big_space's per-frame hierarchy validation and the `overlay.grids` gizmos. Both cost main-thread
+# time every frame, so they stay out of the default build.
+big_space_debug = ["big_space/debug"]
 
 [dependencies]
 avian3d.workspace = true

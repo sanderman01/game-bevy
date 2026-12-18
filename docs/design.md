@@ -68,6 +68,13 @@ the debug switches `overlay.physics` and `overlay.grids` (see
 switching them at runtime beats a cargo feature: the question "is the collider where I think it
 is" comes up mid-session, and a feature answers it only after a rebuild.
 
+big_space's side is the exception: `BigSpaceDebugPlugins` and `overlay.grids` come only with
+`ename_engine`'s `big_space_debug` feature, together with big_space's hierarchy validation, which
+`EnginePlugins` otherwise disables. Validation and the spatial hashing the grid gizmos need cost
+several milliseconds of main-thread time every frame, gizmos off or not, and a switch cannot
+remove a plugin's systems. Tests that build on `BigSpaceDefaultPlugins` directly still validate in
+any build with debug assertions.
+
 Switching them means writing `GizmoConfig::enabled` on the groups the two plugins draw through.
 avian has one group of its own, `PhysicsGizmos`, and that is the whole story there. big_space
 splits over two: the grid axes go through a group private to that crate, reachable only by

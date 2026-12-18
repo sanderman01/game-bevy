@@ -43,7 +43,7 @@ base64 = "0.23.0"
 bevy = { version = "0.20.1", default-features = true, features = ["bevy_feathers", "jpeg"] }
 bevy-inspector-egui = { version = "0.38.0", features = ["highlight_changes"] }
 bevy_egui = "0.43"
-big_space = { version = "0.14.0-rc.0", features = ["debug", "camera"] }
+big_space = { version = "0.14.0-rc.0", features = ["camera"] }
 # `ename_filesystem_cache`'s keys. Already in `Cargo.lock` via Bevy.
 blake3 = "1.8.7"
 # Positioned archive reads off Bevy's task threads. Already in `Cargo.lock` via Bevy.

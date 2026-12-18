@@ -1114,7 +1114,8 @@ file, wait for the reload's log line before listing: the file watcher runs after
 ## Debug switches
 
 A debug switch is a named toggle or mode for debugging, performance analysis or modding:
-`overlay.physics`, `overlay.grids`, `overlay.debug` (the debug overlay, see "Measuring
+`overlay.physics`, `overlay.grids` (only with `ename_engine`'s `big_space_debug` feature),
+`overlay.debug` (the debug overlay, see "Measuring
 performance"), `camera.freeze_origin`, `diagnostics.log`, and whatever a game crate registers. Set them by name; never with ydotool, a key press or `world_mutate_resources`.
 
 - `debug_list` returns every switch with its `category`, `value`, `allowed` values,
