@@ -1,0 +1,22 @@
+ename_engine/src/stage/commands.rs
+  s_a2db2d83192798::t_de7b6f6cab7dd9 252
+  s_a2db2d83192798::t_62fbd40037c482 239,245-251,253
+  s_a2db2d83192798::t_e42b32f895e397 254,392-432
+  s_a2db2d83192798::t_3178374c0c6c5a 255-256
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fe1c052b74b7f1a425439abb5ea7c87ebba284c1",
+  "prompts": {},
+  "sessions": {
+    "s_a2db2d83192798": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e6086187-80c4-4f04-b007-c6222de740cf",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
