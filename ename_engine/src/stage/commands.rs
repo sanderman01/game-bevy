@@ -236,10 +236,21 @@ pub(super) fn relink_loaded_children(
             continue;
         };
         for &child in children {
-            // Another ready observer may despawn it first, such as a `COL_` node's mesh.
-            commands.entity(child).try_insert(ChildOf(parent));
+            commands.queue(move |world: &mut World| relink(world, child, parent));
             stack.push(child);
         }
+    }
+}
+
+/// Re-inserts `child`'s `ChildOf(parent)` with hooks running, if it is still that: another ready
+/// observer may have despawned the child, such as a `COL_` node's mesh, or moved it elsewhere and
+/// despawned its old parent, as a model split onto a vehicle's bodies does.
+fn relink(world: &mut World, child: Entity, parent: Entity) {
+    let unchanged = world
+        .get::<ChildOf>(child)
+        .is_some_and(|child_of| child_of.parent() == parent);
+    if unchanged && world.get_entity(parent).is_ok() {
+        world.entity_mut(child).insert(ChildOf(parent));
     }
 }
 
@@ -378,7 +389,47 @@ pub fn write_stage_file(path: &str, world: &mut World, id: StageId) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{ContentIndex, resolve_source_path};
+    use bevy::{
+        prelude::*,
+        world_serialization::{WorldInstanceReady, WorldInstanceSpawner},
+    };
+
+    use super::{ContentIndex, relink_loaded_children, resolve_source_path};
+
+    #[test]
+    fn relink_keeps_a_child_another_ready_observer_moved_and_whose_old_parent_it_despawned() {
+        let mut world = World::new();
+        world.init_resource::<WorldInstanceSpawner>();
+        world.add_observer(relink_loaded_children);
+        let container = world.spawn_empty().id();
+        let scene = world.spawn(ChildOf(container)).id();
+        let part = world.spawn(ChildOf(scene)).id();
+        let elsewhere = world.spawn_empty().id();
+        let instance_id = world
+            .resource_mut::<WorldInstanceSpawner>()
+            .spawn(Handle::default());
+
+        // The relink observer queues its commands; before they apply, the part moves away and its
+        // old parent goes, as a model split does from its own ready observer.
+        world.trigger(WorldInstanceReady {
+            entity: container,
+            instance_id,
+        });
+        world.entity_mut(part).insert(ChildOf(elsewhere));
+        world.entity_mut(scene).despawn();
+        world.flush();
+
+        assert_eq!(
+            world.get::<ChildOf>(part).map(ChildOf::parent),
+            Some(elsewhere),
+            "a stale relink must not pull the part back under its despawned old parent"
+        );
+        assert!(
+            world
+                .get::<Children>(elsewhere)
+                .is_some_and(|children| children.contains(&part))
+        );
+    }
 
     // Fix B's regression coverage is a unit test of `resolve_source_path` alone rather than a full
     // `open_stage_additive` end-to-end test: exercising the real `alias://` load path needs
