@@ -1110,6 +1110,10 @@ mod tests {
         let escape = key(egui::Key::Escape, true);
         let received = frames.run(vec![escape.clone()]);
         assert!(received.contains(&escape), "Escape was kept from egui");
+        assert!(
+            !frames.keyboard_on_game(),
+            "the game owns the keyboard the frame after Escape"
+        );
         frames.run(vec![key(egui::Key::Escape, false)]);
         assert!(!frames.file_menu_open, "Escape did not close the menu");
         assert!(frames.keyboard_on_game());
