@@ -509,6 +509,25 @@ Cancelling it with `job_cancel` only stops the wait: the view has already change
 These are editor commands, so a binary without the editor has no `editor_*` tools, and
 `command_call` reports `unknown_command`.
 
+### Who owns the keyboard
+
+A view owns the keyboard while it is shown, its tab's dock leaf has focus, no egui widget has
+keyboard focus and no egui popup or menu is open. The viewports' leaf has focus from the first
+frame, so the view shown at launch owns the keyboard before anything is clicked.
+`editor_set_view` focuses the leaf as a click would. `KeyboardOnGame` and `KeyboardOnSceneView`
+say which view owns it; a game reads `KeyboardOnGame` before it acts on a key.
+
+| Owner | The game | egui |
+| --- | --- | --- |
+| Game View | gets every key | gets no key presses, text, clipboard or IME events; releases pass |
+| Scene View | ignores keys | gets all keys: Tab focus, menus, editor shortcuts |
+| A widget, a popup or menu, or nothing | ignores keys | gets all keys; Escape closes a menu |
+
+In the Game View the game consumes all key presses, so egui's Ctrl+/- zoom and egui_dock's
+keyboard resize of a split do not work there. Click a panel or open a menu to give the editor the
+keyboard. The gizmo's W/E/R/X keys and the Scene View camera read Bevy's `ButtonInput`, not egui,
+so they work while the Scene View has the keyboard.
+
 ### Hiding the editor UI
 
 The debug switch `editor.ui_hidden` (F12) stops drawing the editor's egui UI. The shown view then
