@@ -37,7 +37,7 @@ mod windows;
 use std::path::PathBuf;
 
 use bevy::{app::PluginGroupBuilder, prelude::*};
-use bevy_egui::EguiPostUpdateSet;
+use bevy_egui::{EguiPostUpdateSet, EguiPreUpdateSet};
 
 /// The editor's own ordering. Declared here so the schedule can be read in one place.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -48,9 +48,13 @@ pub(crate) enum EditorSystems {
     /// Reads the selection produced by [`EditorSystems::Select`]. Runs after the egui pass,
     /// because panel state from this frame is part of the input.
     ApplySelection,
-    /// `PreUpdate`, UI hidden: sets which view owns the keyboard. The panels order their egui
-    /// key filter after it, so egui's input follows this frame's owner, not the last one's.
+    /// `PreUpdate`, UI hidden: sets which view owns the keyboard.
     KeyboardOwner,
+    /// `PreUpdate`: keeps key presses from egui while the Game View owns the keyboard. After
+    /// [`EditorSystems::KeyboardOwner`], so egui's input follows this frame's owner, not the
+    /// last one's; and where bevy_egui says to edit a pass's input, after it is read and before
+    /// the pass begins.
+    EguiKeyFilter,
 }
 
 pub use camera::EditorCameraSettings;
@@ -125,6 +129,13 @@ impl Plugin for EditorSchedulePlugin {
                 EditorSystems::ApplySelection.after(EguiPostUpdateSet::EndPass),
             )
                 .chain(),
+        )
+        .configure_sets(
+            PreUpdate,
+            EditorSystems::EguiKeyFilter
+                .after(EditorSystems::KeyboardOwner)
+                .after(EguiPreUpdateSet::ProcessInput)
+                .before(EguiPreUpdateSet::BeginPass),
         );
     }
 }

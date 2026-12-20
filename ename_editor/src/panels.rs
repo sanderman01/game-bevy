@@ -8,9 +8,7 @@ use bevy::{
     prelude::*,
     render::render_resource::BlendState,
 };
-use bevy_egui::{
-    EguiGlobalSettings, EguiInput, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
-};
+use bevy_egui::{EguiGlobalSettings, EguiInput, EguiPrimaryContextPass, PrimaryEguiContext};
 use bevy_inspector_egui::bevy_egui::EguiContext;
 use bevy_inspector_egui::bevy_inspector::hierarchy::SelectedEntities;
 use egui::{LayerId, UiBuilder};
@@ -29,13 +27,9 @@ impl Plugin for PanelsPlugin {
             .init_resource::<WindowRegistry>()
             .add_systems(Startup, (spawn_egui_camera, keyboard_to_the_first_view))
             .add_systems(EguiPrimaryContextPass, show_ui_system)
-            // Where bevy_egui says to edit a pass's input: after it is read, before the pass.
             .add_systems(
                 PreUpdate,
-                keep_keys_from_egui
-                    .after(EguiPreUpdateSet::ProcessInput)
-                    .after(EditorSystems::KeyboardOwner)
-                    .before(EguiPreUpdateSet::BeginPass),
+                keep_keys_from_egui.in_set(EditorSystems::EguiKeyFilter),
             )
             .register_type::<Option<Handle<Image>>>()
             .register_type::<AlphaMode>();
