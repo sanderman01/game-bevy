@@ -1,0 +1,22 @@
+ename_editor/src/panels.rs
+  s_3914902b44cd98::t_242d2ae9ecebcd 43-45,51
+  s_3914902b44cd98::t_abb0ccd17efbfb 889,892
+  s_3914902b44cd98::t_f003400981e46f 919-921
+  s_3914902b44cd98::t_17a1a3964b4986 876-877,879
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1a42903441627891330b4203ee2becd37964b10b",
+  "prompts": {},
+  "sessions": {
+    "s_3914902b44cd98": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a5ec726c-c68f-421b-9e26-db6988b3dc2f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
