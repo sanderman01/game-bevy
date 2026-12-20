@@ -40,15 +40,15 @@ impl Plugin for PanelsPlugin {
     }
 }
 
-/// While a view has the keyboard, egui sees no key press and no text. Otherwise Tab focuses the
-/// first widget, which takes the keyboard from the view and lets Space or Enter press it.
+/// While the Game View has the keyboard, egui sees no key press and no text: the game consumes
+/// them all. Otherwise Tab focuses the first widget, which takes the keyboard from the game and
+/// lets Space or Enter press it. The Scene View leaves egui its keys, for the editor's own.
 /// Releases still pass, so egui never thinks a key it saw go down is held.
 fn keep_keys_from_egui(
     keyboard_on_game: Res<KeyboardOnGame>,
-    keyboard_on_scene_view: Res<KeyboardOnSceneView>,
     mut inputs: Query<&mut EguiInput, With<PrimaryEguiContext>>,
 ) {
-    if !(keyboard_on_game.0 || keyboard_on_scene_view.0) {
+    if !keyboard_on_game.0 {
         return;
     }
     for mut input in &mut inputs {
@@ -873,10 +873,10 @@ mod tests {
         assert_eq!(resolve_viewport(Game, &neither, Some(Scene)), Game);
     }
 
-    /// Tab while the Game View has the keyboard focuses no widget; with no view on the keyboard,
-    /// as while a text field has it, egui takes Tab as before.
+    /// Tab while the Game View has the keyboard focuses no widget; otherwise, as while the Scene
+    /// View or a text field has it, egui takes Tab as before.
     #[test]
-    fn tab_moves_egui_focus_only_while_no_view_has_the_keyboard() {
+    fn tab_moves_egui_focus_unless_the_game_view_has_the_keyboard() {
         use bevy::ecs::system::RunSystemOnce;
 
         let tab = |pressed| egui::Event::Key {
@@ -886,10 +886,10 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         };
-        let focused_after_tab = |on_game: bool| {
+        let focused_after_tab = |on_game: bool, on_scene_view: bool| {
             let mut world = World::new();
             world.insert_resource(KeyboardOnGame(on_game));
-            world.insert_resource(KeyboardOnSceneView(false));
+            world.insert_resource(KeyboardOnSceneView(on_scene_view));
             let context = world
                 .spawn((
                     PrimaryEguiContext,
@@ -916,7 +916,8 @@ mod tests {
             output.textures_delta.clear();
             ctx.memory(|memory| memory.focused().is_some())
         };
-        assert!(!focused_after_tab(true));
-        assert!(focused_after_tab(false));
+        assert!(!focused_after_tab(true, false));
+        assert!(focused_after_tab(false, true));
+        assert!(focused_after_tab(false, false));
     }
 }
