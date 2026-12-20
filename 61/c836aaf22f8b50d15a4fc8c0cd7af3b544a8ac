@@ -1,0 +1,21 @@
+docs/agent-tools.md
+  s_3914902b44cd98::t_bac479bec92577 533-544
+  s_3914902b44cd98::t_457dae765f64f7 514-516,520-523
+  s_3914902b44cd98::t_7f40acf3a60a93 1223-1224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "61c836aaf22f8b50d15a4fc8c0cd7af3b544a8ac",
+  "prompts": {},
+  "sessions": {
+    "s_3914902b44cd98": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a5ec726c-c68f-421b-9e26-db6988b3dc2f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
