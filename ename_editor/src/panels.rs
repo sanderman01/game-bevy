@@ -93,6 +93,8 @@ pub(crate) struct UiState {
     pub(crate) selected_entities: SelectedEntities,
     inspected: InspectorSelection,
     pub(crate) pointer_in_viewport: bool,
+    /// [`Self::focused_viewport`] as the last pass left it.
+    focused_last_pass: Option<ActiveViewport>,
 }
 
 impl UiState {
@@ -111,6 +113,7 @@ impl UiState {
             inspected: InspectorSelection::Entities,
             viewport_rect: egui::Rect::NOTHING,
             pointer_in_viewport: false,
+            focused_last_pass: None,
         }
     }
 
@@ -245,6 +248,13 @@ impl UiState {
         if let Some(mut pointer) = world.get_resource_mut::<PointerInGameView>() {
             pointer.set_if_neq(PointerInGameView(in_game_view));
         }
+        // Focusing the Game View without a click (Enter on its tab title, `editor_set_view`)
+        // leaves egui's focus where it was; drop it, as a click would. Only on the change, so a
+        // widget focused later still takes the keys.
+        if focused == Some(ActiveViewport::Game) && self.focused_last_pass != focused {
+            ui.ctx().memory_mut(|memory| memory.stop_text_input());
+        }
+        self.focused_last_pass = focused;
         // After the menu bar and the dock, so every popup open this pass has registered.
         let egui_takes_keys = ui.ctx().egui_wants_keyboard_input() || ui.ctx().any_popup_open();
         set_keyboard_owner(world, self.keyboard_owner(egui_takes_keys));
@@ -989,6 +999,72 @@ mod tests {
         fn widget_focused(&self) -> bool {
             self.ctx.memory(|memory| memory.focused().is_some())
         }
+
+        /// Presses Tab until the Game View's tab title has egui's focus.
+        fn tab_to_the_game_view_title(&mut self) {
+            for _ in 0..10 {
+                if self.ctx.memory(|memory| memory.focused()) == Some(game_view_title()) {
+                    return;
+                }
+                self.run(vec![tab(true), tab(false)]);
+            }
+            panic!("Tab never reached the Game View tab title");
+        }
+    }
+
+    /// The id egui_dock 0.21 gives the title of the default leaf's second tab (`leaf.rs`).
+    fn game_view_title() -> egui::Id {
+        egui::Id::new("egui_dock::DockArea")
+            .with((SurfaceIndex::main(), "surface"))
+            .with((NodeIndex::root(), "node"))
+            .with((1_usize, "tab"))
+    }
+
+    /// Enter on the Game View's tab title, reached with Tab from the Scene View, shows the Game
+    /// View and hands it the keyboard: the title does not keep egui's focus.
+    #[test]
+    fn enter_on_the_game_view_tab_title_gives_the_game_the_keyboard() {
+        let mut frames = Frames::start(UiState::new());
+        frames.run(vec![]);
+        frames.tab_to_the_game_view_title();
+        assert!(!frames.keyboard_on_game());
+
+        frames.run(vec![key(egui::Key::Enter, true)]);
+        assert_eq!(
+            frames.world.resource::<UiState>().active_viewport,
+            ActiveViewport::Game
+        );
+        assert!(!frames.widget_focused(), "the tab title kept egui's focus");
+        assert!(frames.keyboard_on_game());
+        frames.run(vec![key(egui::Key::Enter, false)]);
+        assert!(frames.keyboard_on_game());
+    }
+
+    /// Showing the Game View as `editor_set_view` does drops a widget's focus, as a click would.
+    /// Only on the switch: a widget focused while the Game View stays shown takes the keyboard.
+    #[test]
+    fn showing_the_game_view_drops_egui_focus_once() {
+        let mut frames = Frames::start(UiState::new());
+        frames.run(vec![]);
+        frames.run(vec![tab(true), tab(false)]);
+        assert!(frames.widget_focused(), "Tab focused no widget");
+
+        frames
+            .world
+            .resource_mut::<UiState>()
+            .show_viewport(ActiveViewport::Game)
+            .unwrap();
+        frames.run(vec![]);
+        assert!(!frames.widget_focused(), "the widget kept egui's focus");
+        assert!(frames.keyboard_on_game());
+
+        frames
+            .ctx
+            .memory_mut(|memory| memory.request_focus(game_view_title()));
+        frames.run(vec![]);
+        frames.run(vec![]);
+        assert!(frames.widget_focused(), "a later focus was dropped");
+        assert!(!frames.keyboard_on_game());
     }
 
     /// The view shown owns the keyboard from the first frame, before anything is clicked.
