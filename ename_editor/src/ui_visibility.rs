@@ -17,6 +17,7 @@ use ename_engine::game_focus::{
     KeyboardOnGame, KeyboardOnSceneView, PointerInGameView, PointerOverGame,
 };
 
+use crate::EditorSystems;
 use crate::panels::{ActiveViewport, UiState};
 
 pub(crate) struct UiVisibilityPlugin;
@@ -41,7 +42,12 @@ impl Plugin for UiVisibilityPlugin {
                 .key(KeyChord::new(KeyCode::F12)),
                 "hidden",
             )
-            .add_systems(PreUpdate, fill_window.run_if(|ui: Res<EditorUi>| ui.hidden))
+            .add_systems(
+                PreUpdate,
+                fill_window
+                    .run_if(|ui: Res<EditorUi>| ui.hidden)
+                    .in_set(EditorSystems::KeyboardOwner),
+            )
             .add_systems(
                 PostUpdate,
                 (toggle_egui_camera, note_for_perf).run_if(resource_changed::<EditorUi>),

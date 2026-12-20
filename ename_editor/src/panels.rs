@@ -1,5 +1,6 @@
 //! The dock: the two viewport tabs, and the windows the `Window` menu opens into it.
 
+use crate::EditorSystems;
 use crate::inspector::InspectorSelection;
 use crate::windows::{DefaultDock, EditorWindow, WindowContext, WindowDescriptor, WindowRegistry};
 use bevy::{
@@ -26,13 +27,14 @@ impl Plugin for PanelsPlugin {
         app.add_plugins(bevy_egui::EguiPlugin::default())
             .insert_resource(UiState::new())
             .init_resource::<WindowRegistry>()
-            .add_systems(Startup, spawn_egui_camera)
+            .add_systems(Startup, (spawn_egui_camera, keyboard_to_the_first_view))
             .add_systems(EguiPrimaryContextPass, show_ui_system)
             // Where bevy_egui says to edit a pass's input: after it is read, before the pass.
             .add_systems(
                 PreUpdate,
                 keep_keys_from_egui
                     .after(EguiPreUpdateSet::ProcessInput)
+                    .after(EditorSystems::KeyboardOwner)
                     .before(EguiPreUpdateSet::BeginPass),
             )
             .register_type::<Option<Handle<Image>>>()
@@ -52,13 +54,13 @@ fn keep_keys_from_egui(
         return;
     }
     for mut input in &mut inputs {
-        if input.events.iter().any(is_key_press) {
-            input.events.retain(|event| !is_key_press(event));
+        if input.events.iter().any(is_keyboard_entry) {
+            input.events.retain(|event| !is_keyboard_entry(event));
         }
     }
 }
 
-fn is_key_press(event: &egui::Event) -> bool {
+fn is_keyboard_entry(event: &egui::Event) -> bool {
     matches!(
         event,
         egui::Event::Key { pressed: true, .. }
@@ -94,10 +96,16 @@ pub(crate) struct UiState {
 }
 
 impl UiState {
-    /// The two viewports and nothing else; windows open from the `Window` menu.
+    /// The two viewports and nothing else; windows open from the `Window` menu. Their leaf has
+    /// the dock's focus, so the view shown owns the keyboard from the first frame.
     pub(crate) fn new() -> Self {
+        let mut state = DockState::new(vec![Tab::SceneView, Tab::GameView]);
+        state.set_focused_node_and_surface(NodePath {
+            surface: SurfaceIndex::main(),
+            node: NodeIndex::root(),
+        });
         Self {
-            state: DockState::new(vec![Tab::SceneView, Tab::GameView]),
+            state,
             active_viewport: ActiveViewport::default(),
             selected_entities: SelectedEntities::default(),
             inspected: InspectorSelection::Entities,
@@ -237,23 +245,16 @@ impl UiState {
         if let Some(mut pointer) = world.get_resource_mut::<PointerInGameView>() {
             pointer.set_if_neq(PointerInGameView(in_game_view));
         }
-        // Keys go to a view only while its tab has the dock's focus and no widget takes text.
-        let takes_text = ui.ctx().egui_wants_keyboard_input();
-        let keyboard_on = |view: ActiveViewport| {
-            focused == Some(view) && self.active_viewport == view && !takes_text
-        };
-        let keyboard_on_game = keyboard_on(ActiveViewport::Game);
-        if let Some(mut keyboard) = world.get_resource_mut::<KeyboardOnGame>()
-            && keyboard.0 != keyboard_on_game
-        {
-            keyboard.0 = keyboard_on_game;
-        }
-        let keyboard_on_scene_view = keyboard_on(ActiveViewport::Scene);
-        if let Some(mut keyboard) = world.get_resource_mut::<KeyboardOnSceneView>()
-            && keyboard.0 != keyboard_on_scene_view
-        {
-            keyboard.0 = keyboard_on_scene_view;
-        }
+        // After the menu bar and the dock, so every popup open this pass has registered.
+        let egui_takes_keys = ui.ctx().egui_wants_keyboard_input() || ui.ctx().any_popup_open();
+        set_keyboard_owner(world, self.keyboard_owner(egui_takes_keys));
+    }
+
+    /// The view that owns the keyboard: the one shown, if its tab has the dock's focus and egui
+    /// takes no keys, for a focused widget or an open popup or menu.
+    fn keyboard_owner(&self, egui_takes_keys: bool) -> Option<ActiveViewport> {
+        self.focused_viewport()
+            .filter(|&view| view == self.active_viewport && !egui_takes_keys)
     }
 
     /// The viewport whose tab is the active one in the dock's focused leaf, if either is.
@@ -299,6 +300,23 @@ impl UiState {
         self.state.set_focused_node_and_surface(path.node_path());
         self.active_viewport = viewport;
         Ok(())
+    }
+}
+
+/// The first frame's keys belong to the view shown, before the first egui pass decides it.
+fn keyboard_to_the_first_view(world: &mut World) {
+    let owner = world.resource::<UiState>().keyboard_owner(false);
+    set_keyboard_owner(world, owner);
+}
+
+fn set_keyboard_owner(world: &mut World, owner: Option<ActiveViewport>) {
+    let on_game = owner == Some(ActiveViewport::Game);
+    if let Some(mut keyboard) = world.get_resource_mut::<KeyboardOnGame>() {
+        keyboard.set_if_neq(KeyboardOnGame(on_game));
+    }
+    let on_scene_view = owner == Some(ActiveViewport::Scene);
+    if let Some(mut keyboard) = world.get_resource_mut::<KeyboardOnSceneView>() {
+        keyboard.set_if_neq(KeyboardOnSceneView(on_scene_view));
     }
 }
 
@@ -873,19 +891,161 @@ mod tests {
         assert_eq!(resolve_viewport(Game, &neither, Some(Scene)), Game);
     }
 
+    fn key(key: egui::Key, pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn tab(pressed: bool) -> egui::Event {
+        key(egui::Key::Tab, pressed)
+    }
+
+    fn click(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// The editor's frames, headless: the key filter, then one egui pass over a menu bar with a
+    /// File menu and the dock, as `show_ui_system` draws them.
+    struct Frames {
+        world: World,
+        ctx: egui::Context,
+        context: Entity,
+        file_button: egui::Rect,
+        file_menu_open: bool,
+    }
+
+    impl Frames {
+        /// Starts as the editor does, with the engine's default keyboard resources.
+        fn start(ui_state: UiState) -> Self {
+            use bevy::ecs::system::RunSystemOnce;
+            let mut world = world();
+            world.insert_resource(ui_state);
+            world.init_resource::<KeyboardOnGame>();
+            world.init_resource::<KeyboardOnSceneView>();
+            world.run_system_once(keyboard_to_the_first_view).unwrap();
+            let context = world.spawn((PrimaryEguiContext, EguiInput::default())).id();
+            Self {
+                world,
+                ctx: egui::Context::default(),
+                context,
+                file_button: egui::Rect::NOTHING,
+                file_menu_open: false,
+            }
+        }
+
+        /// One frame with `events`; returns the events egui got.
+        fn run(&mut self, events: Vec<egui::Event>) -> Vec<egui::Event> {
+            use bevy::ecs::system::RunSystemOnce;
+            self.world.get_mut::<EguiInput>(self.context).unwrap().0 = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..default()
+            };
+            self.world.run_system_once(keep_keys_from_egui).unwrap();
+            let input = self.world.get::<EguiInput>(self.context).unwrap().0.clone();
+            let received = input.events.clone();
+            let (world, mut file_button, mut file_menu_open) =
+                (&mut self.world, egui::Rect::NOTHING, false);
+            let mut output = self.ctx.run_ui(input, |ui| {
+                world.resource_scope::<UiState, _>(|world, mut ui_state| {
+                    egui::Panel::top("menu_bar").show(ui, |ui| {
+                        egui::MenuBar::new().ui(ui, |ui| {
+                            let menu = ui.menu_button("File", |ui| {
+                                file_menu_open = true;
+                                let _ = ui.button("Quit");
+                            });
+                            file_button = menu.response.rect;
+                        });
+                    });
+                    ui_state.ui(world, ui);
+                });
+            });
+            output.textures_delta.clear();
+            (self.file_button, self.file_menu_open) = (file_button, file_menu_open);
+            received
+        }
+
+        fn keyboard_on_game(&self) -> bool {
+            self.world.resource::<KeyboardOnGame>().0
+        }
+
+        fn keyboard_on_scene_view(&self) -> bool {
+            self.world.resource::<KeyboardOnSceneView>().0
+        }
+
+        fn widget_focused(&self) -> bool {
+            self.ctx.memory(|memory| memory.focused().is_some())
+        }
+    }
+
+    /// The view shown owns the keyboard from the first frame, before anything is clicked.
+    #[test]
+    fn the_view_shown_owns_the_keyboard_from_the_first_frame() {
+        let mut scene = Frames::start(UiState::new());
+        assert!(scene.keyboard_on_scene_view() && !scene.keyboard_on_game());
+        scene.run(vec![]);
+        assert!(scene.keyboard_on_scene_view() && !scene.keyboard_on_game());
+
+        // As if the editor started on the Game View: its tab active, nothing clicked.
+        let mut state = UiState::new();
+        let path = state
+            .state
+            .find_tab_from(|tab| matches!(tab, Tab::GameView))
+            .unwrap();
+        state.state.set_active_tab(path).unwrap();
+        state.active_viewport = ActiveViewport::Game;
+        let mut game = Frames::start(state);
+        assert!(game.keyboard_on_game() && !game.keyboard_on_scene_view());
+        game.run(vec![tab(true), tab(false)]);
+        assert!(!game.widget_focused(), "Tab focused the menu bar");
+        assert!(game.keyboard_on_game());
+    }
+
+    /// With the Game View focused, an open menu takes the keyboard: Escape reaches egui and
+    /// closes it, and the game has the keyboard again once it is closed.
+    #[test]
+    fn an_open_menu_owns_the_keyboard() {
+        let mut state = UiState::new();
+        state.show_viewport(ActiveViewport::Game).unwrap();
+        let mut frames = Frames::start(state);
+        frames.run(vec![]);
+        assert!(frames.keyboard_on_game());
+
+        let at = frames.file_button.center();
+        frames.run(vec![egui::Event::PointerMoved(at), click(at, true)]);
+        frames.run(vec![click(at, false)]);
+        frames.run(vec![]);
+        assert!(frames.file_menu_open, "the click did not open the menu");
+        assert!(!frames.keyboard_on_game());
+
+        let escape = key(egui::Key::Escape, true);
+        let received = frames.run(vec![escape.clone()]);
+        assert!(received.contains(&escape), "Escape was kept from egui");
+        frames.run(vec![key(egui::Key::Escape, false)]);
+        assert!(!frames.file_menu_open, "Escape did not close the menu");
+        assert!(frames.keyboard_on_game());
+    }
+
     /// Tab while the Game View has the keyboard focuses no widget; otherwise, as while the Scene
     /// View or a text field has it, egui takes Tab as before.
     #[test]
     fn tab_moves_egui_focus_unless_the_game_view_has_the_keyboard() {
         use bevy::ecs::system::RunSystemOnce;
 
-        let tab = |pressed| egui::Event::Key {
-            key: egui::Key::Tab,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let text = egui::Event::Text("x".into());
         let focused_after_tab = |on_game: bool, on_scene_view: bool| {
             let mut world = World::new();
             world.insert_resource(KeyboardOnGame(on_game));
@@ -898,7 +1058,7 @@ mod tests {
                             egui::Pos2::ZERO,
                             egui::vec2(800.0, 600.0),
                         )),
-                        events: vec![tab(true), tab(false)],
+                        events: vec![tab(true), text.clone(), tab(false)],
                         ..default()
                     }),
                 ))
@@ -909,6 +1069,7 @@ mod tests {
                 input.events.contains(&tab(false)),
                 "the release was dropped"
             );
+            assert_eq!(input.events.contains(&text), !on_game);
             let ctx = egui::Context::default();
             let mut output = ctx.run_ui(input, |ui| {
                 let _ = ui.button("File");

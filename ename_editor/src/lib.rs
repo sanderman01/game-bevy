@@ -48,6 +48,9 @@ pub(crate) enum EditorSystems {
     /// Reads the selection produced by [`EditorSystems::Select`]. Runs after the egui pass,
     /// because panel state from this frame is part of the input.
     ApplySelection,
+    /// `PreUpdate`, UI hidden: sets which view owns the keyboard. The panels order their egui
+    /// key filter after it, so egui's input follows this frame's owner, not the last one's.
+    KeyboardOwner,
 }
 
 pub use camera::EditorCameraSettings;
