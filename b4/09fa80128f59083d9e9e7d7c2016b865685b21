@@ -1,0 +1,32 @@
+ename_editor/src/lib.rs
+  s_3914902b44cd98::t_8bee4443a73788 51-53
+ename_editor/src/panels.rs
+  s_3914902b44cd98::t_c7bf650e2be3c5 37
+  s_3914902b44cd98::t_75bcaba797c05e 306-311
+  s_3914902b44cd98::t_8efb2b8159eb8d 312-322
+  s_3914902b44cd98::t_288be8ed3fd2e7 99-100,102-106,108
+  s_3914902b44cd98::t_c065ce0a946f62 3
+  s_3914902b44cd98::t_198d4b54718405 30
+  s_3914902b44cd98::t_6f610f868a500b 248-257
+  s_3914902b44cd98::t_7b76ffe38bfa42 894-1041
+  s_3914902b44cd98::t_bfef7c8beca170 57-58,63,1048,1061,1072
+ename_editor/src/ui_visibility.rs
+  s_3914902b44cd98::t_22a9e2e1ab3097 20
+  s_3914902b44cd98::t_ee68032d58aa11 45-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b409fa80128f59083d9e9e7d7c2016b865685b21",
+  "prompts": {},
+  "sessions": {
+    "s_3914902b44cd98": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a5ec726c-c68f-421b-9e26-db6988b3dc2f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
