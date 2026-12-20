@@ -1,0 +1,32 @@
+ename_editor/src/lib.rs
+  s_3914902b44cd98::t_737da869169205 40
+  s_3914902b44cd98::t_316ccbc96c6264 51,53-57
+  s_3914902b44cd98::t_38df0b87799b19 132-138
+ename_editor/src/panels.rs
+  s_3914902b44cd98::t_22d304af4d8679 32
+  s_ab746dbd43b146::t_249da6e3a358b1 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "079c216aa8426339a202856679fa697d727e4269",
+  "prompts": {},
+  "sessions": {
+    "s_3914902b44cd98": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a5ec726c-c68f-421b-9e26-db6988b3dc2f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    },
+    "s_ab746dbd43b146": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a9cf8081dbc6813db",
+        "model": "unknown"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
