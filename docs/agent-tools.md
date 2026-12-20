@@ -511,11 +511,16 @@ These are editor commands, so a binary without the editor has no `editor_*` tool
 
 ### Who owns the keyboard
 
+The game consumes key presses only in the Game View. In the Scene View the editor gets them.
+An open egui popup or menu, or a focused egui widget, takes the keyboard from either view.
+
 A view owns the keyboard while it is shown, its tab's dock leaf has focus, no egui widget has
 keyboard focus and no egui popup or menu is open. The viewports' leaf has focus from the first
 frame, so the view shown at launch owns the keyboard before anything is clicked.
-`editor_set_view` focuses the leaf as a click would. `KeyboardOnGame` and `KeyboardOnSceneView`
-say which view owns it; a game reads `KeyboardOnGame` before it acts on a key.
+`editor_set_view` focuses the view as a click would: it focuses the leaf, and showing the Game
+View drops egui's widget focus. Enter or Space on the Game View's tab title, reached with Tab,
+does the same. `KeyboardOnGame` and `KeyboardOnSceneView` say which view owns it; a game reads
+`KeyboardOnGame` before it acts on a key.
 
 | Owner | The game | egui |
 | --- | --- | --- |
@@ -525,8 +530,18 @@ say which view owns it; a game reads `KeyboardOnGame` before it acts on a key.
 
 In the Game View the game consumes all key presses, so egui's Ctrl+/- zoom and egui_dock's
 keyboard resize of a split do not work there. Click a panel or open a menu to give the editor the
-keyboard. The gizmo's W/E/R/X keys and the Scene View camera read Bevy's `ButtonInput`, not egui,
-so they work while the Scene View has the keyboard.
+keyboard.
+
+Some editor keys read Bevy's `ButtonInput`, not egui, so the owner does not gate them:
+
+- The gizmo's W/E/R/X keys and the Scene View camera's F (frame the selection) act while the
+  pointer is over the Scene View, whatever has keyboard focus. The camera's WASD and Q/E fly
+  while the right mouse button is held.
+- Shift+Escape releases a cursor the game grabbed, whoever owns the keyboard. While the Game View
+  owns it, the game sees the same Escape press.
+- Debug switch chords, F12 (`editor.ui_hidden`) among them and any a game registers, act unless
+  egui has a focused widget or an open popup or menu. They act while the Game View owns the
+  keyboard, and the game sees the same press.
 
 ### Hiding the editor UI
 
@@ -1205,7 +1220,8 @@ input_send { "steps": [
   egui, which falls back to the physical key, may see a release early.
 - One script at a time (`input_busy`). The transform gizmo is off while a script runs.
 - Send `leave` before a screenshot: it moves the pointer out, clearing hover highlights.
-- Debug keys do not fire while egui has the keyboard; use `debug_set` for debug switches anyway.
+- Debug keys do not fire while an egui widget has focus or a popup or menu is open; they do fire
+  while the Game View owns the keyboard. Use `debug_set` for debug switches anyway.
 
 `input_state` reads the window (`size`, `scale_factor`, `focused`), the mouse pointer
 (`position` in window pixels and `over`: `scene_view`, `game_view`, `egui` or `outside`), held
