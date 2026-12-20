@@ -7,7 +7,9 @@ use bevy::{
     prelude::*,
     render::render_resource::BlendState,
 };
-use bevy_egui::{EguiGlobalSettings, EguiPrimaryContextPass, PrimaryEguiContext};
+use bevy_egui::{
+    EguiGlobalSettings, EguiInput, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
+};
 use bevy_inspector_egui::bevy_egui::EguiContext;
 use bevy_inspector_egui::bevy_inspector::hierarchy::SelectedEntities;
 use egui::{LayerId, UiBuilder};
@@ -26,9 +28,46 @@ impl Plugin for PanelsPlugin {
             .init_resource::<WindowRegistry>()
             .add_systems(Startup, spawn_egui_camera)
             .add_systems(EguiPrimaryContextPass, show_ui_system)
+            // Where bevy_egui says to edit a pass's input: after it is read, before the pass.
+            .add_systems(
+                PreUpdate,
+                keep_keys_from_egui
+                    .after(EguiPreUpdateSet::ProcessInput)
+                    .before(EguiPreUpdateSet::BeginPass),
+            )
             .register_type::<Option<Handle<Image>>>()
             .register_type::<AlphaMode>();
     }
+}
+
+/// While a view has the keyboard, egui sees no key press and no text. Otherwise Tab focuses the
+/// first widget, which takes the keyboard from the view and lets Space or Enter press it.
+/// Releases still pass, so egui never thinks a key it saw go down is held.
+fn keep_keys_from_egui(
+    keyboard_on_game: Res<KeyboardOnGame>,
+    keyboard_on_scene_view: Res<KeyboardOnSceneView>,
+    mut inputs: Query<&mut EguiInput, With<PrimaryEguiContext>>,
+) {
+    if !(keyboard_on_game.0 || keyboard_on_scene_view.0) {
+        return;
+    }
+    for mut input in &mut inputs {
+        if input.events.iter().any(is_key_press) {
+            input.events.retain(|event| !is_key_press(event));
+        }
+    }
+}
+
+fn is_key_press(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key { pressed: true, .. }
+            | egui::Event::Text(_)
+            | egui::Event::Copy
+            | egui::Event::Cut
+            | egui::Event::Paste(_)
+            | egui::Event::Ime(_)
+    )
 }
 
 /// Which of Scene View / Game View is shown, and so which camera is live.
@@ -832,5 +871,52 @@ mod tests {
         assert_eq!(resolve_viewport(Scene, &both, Some(Game)), Game);
         assert_eq!(resolve_viewport(Game, &both, None), Game);
         assert_eq!(resolve_viewport(Game, &neither, Some(Scene)), Game);
+    }
+
+    /// Tab while the Game View has the keyboard focuses no widget; with no view on the keyboard,
+    /// as while a text field has it, egui takes Tab as before.
+    #[test]
+    fn tab_moves_egui_focus_only_while_no_view_has_the_keyboard() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let tab = |pressed| egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let focused_after_tab = |on_game: bool| {
+            let mut world = World::new();
+            world.insert_resource(KeyboardOnGame(on_game));
+            world.insert_resource(KeyboardOnSceneView(false));
+            let context = world
+                .spawn((
+                    PrimaryEguiContext,
+                    EguiInput(egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(800.0, 600.0),
+                        )),
+                        events: vec![tab(true), tab(false)],
+                        ..default()
+                    }),
+                ))
+                .id();
+            world.run_system_once(keep_keys_from_egui).unwrap();
+            let input = world.get::<EguiInput>(context).unwrap().0.clone();
+            assert!(
+                input.events.contains(&tab(false)),
+                "the release was dropped"
+            );
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(input, |ui| {
+                let _ = ui.button("File");
+            });
+            output.textures_delta.clear();
+            ctx.memory(|memory| memory.focused().is_some())
+        };
+        assert!(!focused_after_tab(true));
+        assert!(focused_after_tab(false));
     }
 }
