@@ -10,12 +10,14 @@
 //! with no `env::args()` or process spawn involved. `main.rs` is the only place that reads argv,
 //! decides the project's real asset root and search paths, and turns a result into an `ExitCode`.
 //!
-//! [`web`] still links no Bevy: it runs a second cargo to build the game for the browser.
+//! [`web`] and [`export`] still link no Bevy: each runs a second cargo to build the game, for the
+//! browser or for a desktop platform.
 
 pub mod check;
 pub mod cli;
 pub mod content_build;
 pub mod dep_src;
+pub mod export;
 pub mod fix;
 pub mod gltf_info;
 pub mod image_info;

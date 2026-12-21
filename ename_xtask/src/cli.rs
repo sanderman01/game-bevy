@@ -4,6 +4,7 @@
 //! do not need one, and a hand-rolled parser takes a plain iterator of `String`, which a test can build
 //! without touching `std::env`.
 
+use crate::export::Platform;
 use std::fmt::Display;
 use std::path::PathBuf;
 
@@ -39,6 +40,14 @@ pub enum Command {
     },
     /// `ename_web_serve [--dir <dir>] [--port <port>]` -- serves the browser build locally.
     WebServe { dir: Option<PathBuf>, port: u16 },
+    /// `ename_export <windows|linux|macos> [-p <package>] [--release] [--out <dir>]` -- a complete
+    /// build for one desktop platform.
+    Export {
+        platform: Platform,
+        package: Option<String>,
+        release: bool,
+        out: Option<PathBuf>,
+    },
 }
 
 /// Why the command line could not be read.
@@ -55,6 +64,8 @@ pub enum CliError {
     /// A flag such as `--out` was given without its value.
     FlagNeedsValue(&'static str),
     BadPort(String),
+    /// `ename_export` without a platform, or with one it does not know.
+    ExportNeedsPlatform(Option<String>),
 }
 
 impl Display for CliError {
@@ -62,7 +73,7 @@ impl Display for CliError {
         match self {
             Self::NoCommand => write!(
                 f,
-                "usage: cargo xtask <ename_check|ename_fix|ename_content_build|ename_content_list|ename_mv <from> <to>|ename_dep_src <crate>|ename_image_info <asset>...|ename_gltf_info <asset> [--mesh <substring>] [--images]|ename_web_build [-p <package>] [--release] [--webgl2] [--out <dir>]|ename_web_serve [--dir <dir>] [--port <port>]>"
+                "usage: cargo xtask <ename_check|ename_fix|ename_content_build|ename_content_list|ename_mv <from> <to>|ename_dep_src <crate>|ename_image_info <asset>...|ename_gltf_info <asset> [--mesh <substring>] [--images]|ename_web_build [-p <package>] [--release] [--webgl2] [--out <dir>]|ename_web_serve [--dir <dir>] [--port <port>]|ename_export <windows|linux|macos> [-p <package>] [--release] [--out <dir>]>"
             ),
             Self::Unknown(name) => write!(f, "unknown subcommand `{name}`"),
             Self::MvNeedsTwoPaths => write!(f, "ename_mv needs a <from> and a <to> path"),
@@ -79,6 +90,12 @@ impl Display for CliError {
             Self::UnknownFlag(flag) => write!(f, "unknown flag `{flag}`"),
             Self::FlagNeedsValue(flag) => write!(f, "{flag} needs a value"),
             Self::BadPort(port) => write!(f, "`{port}` is not a port number"),
+            Self::ExportNeedsPlatform(None) => {
+                write!(f, "ename_export needs a platform: windows, linux or macos")
+            }
+            Self::ExportNeedsPlatform(Some(name)) => {
+                write!(f, "`{name}` is not a platform: windows, linux or macos")
+            }
         }
     }
 }
@@ -173,6 +190,26 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, CliError
             }
             Ok(Command::WebServe { dir, port })
         }
+        "ename_export" => {
+            let name = args.next().ok_or(CliError::ExportNeedsPlatform(None))?;
+            let platform =
+                Platform::parse(&name).ok_or(CliError::ExportNeedsPlatform(Some(name)))?;
+            let (mut package, mut release, mut out) = (None, false, None);
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "-p" | "--package" => package = Some(value(&mut args, "-p")?),
+                    "--release" => release = true,
+                    "--out" => out = Some(value(&mut args, "--out")?.into()),
+                    flag => return Err(CliError::UnknownFlag(flag.to_owned())),
+                }
+            }
+            Ok(Command::Export {
+                platform,
+                package,
+                release,
+                out,
+            })
+        }
         other => Err(CliError::Unknown(other.to_owned())),
     }
 }
@@ -231,6 +268,27 @@ mod tests {
         assert_eq!(
             parse(args(&["ename_web_serve", "--port", "x"])),
             Err(CliError::BadPort("x".into()))
+        );
+    }
+
+    #[test]
+    fn export_takes_a_platform_and_flags() {
+        assert_eq!(
+            parse(args(&["ename_export", "windows", "--release"])),
+            Ok(Command::Export {
+                platform: crate::export::Platform::Windows,
+                package: None,
+                release: true,
+                out: None,
+            })
+        );
+        assert_eq!(
+            parse(args(&["ename_export"])),
+            Err(CliError::ExportNeedsPlatform(None))
+        );
+        assert_eq!(
+            parse(args(&["ename_export", "amiga"])),
+            Err(CliError::ExportNeedsPlatform(Some("amiga".into())))
         );
     }
 

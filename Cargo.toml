@@ -30,6 +30,10 @@ features = ["dev"]
 [workspace.metadata.ename.web]
 package = "example_game_bin"
 
+# The game `cargo xtask ename_export <platform>` builds and ships (`docs/export.md`).
+[workspace.metadata.ename.export]
+package = "example_game_bin"
+
 # Note: Use `cargo sort` to keep dependencies somewhat organised.
 # First-party crates carry a `version` alongside `path` so a `[patch]` can redirect them later:
 # `[patch]` silently does nothing against a bare `path` dependency.

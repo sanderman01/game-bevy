@@ -2,7 +2,9 @@
 //! Run through the `xtask` cargo alias: `cargo xtask <subcommand>` (see `.cargo/config.toml`).
 
 use ename_xtask::{
-    check, cli, content_build, dep_src, fix,
+    check, cli, content_build, dep_src,
+    export::{self, Export},
+    fix,
     gltf_info::{GltfOptions, gltf_info},
     image_info, list, mv, policy,
     read_asset::{ScanPolicy, is_alias, read_asset},
@@ -124,6 +126,26 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("ename_web_serve: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        cli::Command::Export {
+            platform,
+            package,
+            release,
+            out,
+        } => {
+            let options = Export {
+                platform,
+                package,
+                release,
+                out,
+            };
+            match export::export(&options, Path::new(policy::ASSET_ROOT)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("ename_export: {err}");
                     ExitCode::FAILURE
                 }
             }

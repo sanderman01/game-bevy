@@ -84,7 +84,7 @@ pub fn web_build(
         );
     write(&options.out.join("index.html"), html.as_bytes())?;
 
-    let mirrored = mirror_assets(asset_root, &assets_out)?;
+    let mirrored = mirror_assets(asset_root, &assets_out, false)?;
     let mut list = mirrored.metas.join("\n");
     list.push('\n');
     write(&assets_out.join(META_LIST_FILE), list.as_bytes())?;
@@ -100,7 +100,7 @@ pub fn web_build(
     Ok(())
 }
 
-fn read_toml(path: &Path) -> Result<toml::Table, String> {
+pub(crate) fn read_toml(path: &Path) -> Result<toml::Table, String> {
     let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
     text.parse()
         .map_err(|err| format!("{}: {err}", path.display()))
@@ -188,15 +188,16 @@ fn cargo_build(package: &str, options: &WebBuild) -> Result<PathBuf, String> {
 
 /// What [`mirror_assets`] linked.
 #[derive(Debug, Default)]
-struct Mirrored {
-    files: usize,
+pub(crate) struct Mirrored {
+    pub(crate) files: usize,
     /// Relative to the asset root, with `/`, sorted: the body of [`META_LIST_FILE`].
     metas: Vec<String>,
 }
 
-/// Hard-links (or copies, across filesystems) every servable file under `from` into `to`.
-/// Dot-files and archives are left out: the browser cannot read archives (`bake` refuses them).
-fn mirror_assets(from: &Path, to: &Path) -> Result<Mirrored, String> {
+/// Hard-links (or copies, across filesystems) every file under `from` into `to`. Dot-files are
+/// left out, and without `archives` so are archives: the browser cannot read them (`bake` refuses
+/// them).
+pub(crate) fn mirror_assets(from: &Path, to: &Path, archives: bool) -> Result<Mirrored, String> {
     let mut mirrored = Mirrored::default();
     let mut stack = vec![PathBuf::new()];
     while let Some(relative) = stack.pop() {
@@ -206,7 +207,7 @@ fn mirror_assets(from: &Path, to: &Path) -> Result<Mirrored, String> {
             let entry = entry.map_err(|err| format!("{}: {err}", dir.display()))?;
             let name = entry.file_name();
             let name_text = name.to_string_lossy();
-            if name_text.starts_with('.') || is_archive(&name_text) {
+            if name_text.starts_with('.') || (!archives && is_archive(&name_text)) {
                 continue;
             }
             let source = entry.path();
@@ -247,7 +248,7 @@ fn is_archive(name: &str) -> bool {
     lower.ends_with(".zip") || lower.ends_with(".tar")
 }
 
-fn remove_dir_if_present(dir: &Path) -> Result<(), String> {
+pub(crate) fn remove_dir_if_present(dir: &Path) -> Result<(), String> {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -293,7 +294,7 @@ mod tests {
         std::fs::write(from.join("pkg.zip"), "").unwrap();
         std::fs::write(from.join("pkg/sub/a.png.meta"), "").unwrap();
         let to = root.path().join("to");
-        let mirrored = mirror_assets(&from, &to).unwrap();
+        let mirrored = mirror_assets(&from, &to, false).unwrap();
         assert_eq!(mirrored.files, 2);
         assert_eq!(mirrored.metas, ["pkg/sub/a.png.meta"]);
         assert_eq!(

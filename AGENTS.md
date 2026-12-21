@@ -16,6 +16,7 @@ Where the two overlap, this file wins.
 | [docs/code-style.md](docs/code-style.md) | How the Rust code is written: modern Rust, lifetime rules, crates, dependencies, and API hygiene. Read it before writing or reviewing code. |
 | [docs/agent-environment.md](docs/agent-environment.md) | This machine and repo for agents: shell quoting, processes, disk, git commands that lose work, tests, logs, dependency source, review sandboxes, subagent reports. |
 | [docs/web.md](docs/web.md) | The browser build: building, serving and publishing it, and what it leaves out. |
+| [docs/export.md](docs/export.md) | The desktop export: one directory with the game and its assets, per platform, and cross-compiling Windows from Linux. |
 
 ## What this project is
 
