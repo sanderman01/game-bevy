@@ -1,0 +1,23 @@
+ename_engine/src/wine.rs
+  s_b9ea2168497f4c::t_81e6b35cbee7a7 1-38
+ename_engine/src/lib.rs
+  s_b9ea2168497f4c::t_89ca61274c1c1d 39,273-274
+docs/export.md
+  s_b9ea2168497f4c::t_ffa7fc44201608 75-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b10494939eebdc4c6a04945ebfd33a0e404f5f31",
+  "prompts": {},
+  "sessions": {
+    "s_b9ea2168497f4c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "53394ca2-3806-4566-acee-40a5b68a450f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
