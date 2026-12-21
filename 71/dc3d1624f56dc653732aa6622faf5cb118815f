@@ -1,0 +1,43 @@
+ename_xtask/src/export/archive.rs
+  s_b9ea2168497f4c::t_50f8516809eebe 53,57
+  s_b9ea2168497f4c::t_18d6f721e45335 1-52,54-56,58-205,208,213-246,248-358
+  s_b9ea2168497f4c::t_1f8e72399ebb39 206-207,209-212
+  s_b9ea2168497f4c::t_4e62e2014e6ce9 247
+  s_b9ea2168497f4c::t_f13bd93dca8efb 359
+ename_xtask/src/export.rs
+  s_b9ea2168497f4c::t_e81e5e400bbfee 144,148-149,152-153,155-158,163-261,420-421
+  s_b9ea2168497f4c::t_c9cb42e2b527e3 95-96
+  s_b9ea2168497f4c::t_e5b2b51c5a49ea 79-80
+  s_b9ea2168497f4c::t_0f787061cfe0ef 128-132
+  s_b9ea2168497f4c::t_af35acadeb37c6 4-6
+  s_b9ea2168497f4c::t_a5846853b945af 8-11
+  s_b9ea2168497f4c::t_7d1d3686c324a4 262,372,382,415-419,422-460
+Cargo.lock
+  s_b9ea2168497f4c::t_d573dae48932ed 3311
+docs/export.md
+  s_b9ea2168497f4c::t_d3ff12e3906dc3 15,49,58-61,71-108,133-135
+ename_xtask/Cargo.toml
+  s_b9ea2168497f4c::t_fd132adf40d6d9 12-13
+ename_xtask/src/cli.rs
+  s_b9ea2168497f4c::t_17a864974f4b2b 43-44,49,83,225,230,239,307,312
+ename_xtask/src/main.rs
+  s_b9ea2168497f4c::t_36ef2fea200fd5 137,145
+ename_xtask/src/web/mod.rs
+  s_b9ea2168497f4c::t_0ae4ec2251f3f6 87,191-192,198-199,209,222,234-248,300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "71dc3d1624f56dc653732aa6622faf5cb118815f",
+  "prompts": {},
+  "sessions": {
+    "s_b9ea2168497f4c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "53394ca2-3806-4566-acee-40a5b68a450f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
