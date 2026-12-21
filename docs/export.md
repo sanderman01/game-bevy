@@ -120,10 +120,14 @@ Proton runs it without a Windows machine. With Steam's Proton and `umu-launcher`
 
 ```sh
 cd target/export/dist/windows
-WINEPREFIX=/some/empty/dir GAMEID=umu-default \
+WINEPREFIX="$HOME/.cache/mygame-wine" GAMEID=umu-default \
   PROTONPATH="$HOME/.local/share/Steam/steamapps/common/Proton - Experimental" \
   umu-run ./mygame.exe
 ```
+
+Keep `WINEPREFIX` outside the project directory. A prefix holds `dosdevices/z:`, a link to `/`.
+The dev build's asset watcher walks the whole project root, follows links and panics on the
+first directory it cannot read, so a prefix inside the project stops the game from starting.
 
 Or add the `.exe` in Steam with Games > Add a Non-Steam Game, and force a Proton version in its
 Properties > Compatibility.
