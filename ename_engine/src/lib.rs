@@ -36,6 +36,7 @@ pub mod time;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod video;
 pub mod wait;
+mod wine;
 
 use application::{ApplicationPaths, ApplicationPlugin, OrganisationName, Paths, ProjectName};
 use bevy::{
@@ -269,7 +270,8 @@ impl PluginGroup for EnginePlugins {
             // A member, so a game can disable or replace it; `DebugOverlayPlugin` draws its panes
             // with it.
             .add(bevy::feathers::FeathersCorePlugin)
-            .add(perf::PerfPlugin);
+            .add(perf::PerfPlugin)
+            .add(wine::WinePlugin);
         #[cfg(not(target_arch = "wasm32"))]
         let group = group
             .add(screenshot::ScreenshotPlugin)

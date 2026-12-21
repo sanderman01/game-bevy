@@ -72,3 +72,5 @@ Properties > Compatibility.
   `mygame.exe > game.log 2>&1` with `umu-run cmd /c run.bat`.
 - Listing files is slow under Wine: a package of several hundred thousand loose files takes
   minutes to scan at startup (428,000 tiles took over two minutes), far longer than natively.
+- Under Wine the engine turns accessibility tree updates off (`ename_engine::wine`): Wine's UI
+  Automation crashes on the events AccessKit raises.
