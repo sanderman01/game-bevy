@@ -6,7 +6,8 @@ use bevy::{a11y::ManageAccessibilityUpdates, prelude::*};
 ///
 /// Wine's UI Automation jumps to a bad address when AccessKit raises an event (Proton 11, on a
 /// menu taking focus). Wine swallows the fault at the window procedure, which drops winit's event
-/// handler, and winit panics on its next event. Nothing reads the tree there.
+/// handler, and winit panics on its next event. Nothing reads the tree there. See
+/// `docs/issues/wine-accessibility-crash-issue.md`.
 pub(crate) struct WinePlugin;
 
 impl Plugin for WinePlugin {
