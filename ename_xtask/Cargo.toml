@@ -9,6 +9,8 @@ description = "Command line tooling for the content pipeline (check, fix, list, 
 
 [dependencies]
 base64 = { workspace = true }
+# The export's package archives.
+crc32fast = { workspace = true }
 ename_application = { workspace = true }
 ename_asset_alias = { workspace = true, default-features = false }
 ename_asset_package = { workspace = true, default-features = false }

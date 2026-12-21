@@ -84,7 +84,7 @@ pub fn web_build(
         );
     write(&options.out.join("index.html"), html.as_bytes())?;
 
-    let mirrored = mirror_assets(asset_root, &assets_out, false)?;
+    let mirrored = mirror_assets(asset_root, &assets_out)?;
     let mut list = mirrored.metas.join("\n");
     list.push('\n');
     write(&assets_out.join(META_LIST_FILE), list.as_bytes())?;
@@ -188,16 +188,15 @@ fn cargo_build(package: &str, options: &WebBuild) -> Result<PathBuf, String> {
 
 /// What [`mirror_assets`] linked.
 #[derive(Debug, Default)]
-pub(crate) struct Mirrored {
-    pub(crate) files: usize,
+struct Mirrored {
+    files: usize,
     /// Relative to the asset root, with `/`, sorted: the body of [`META_LIST_FILE`].
     metas: Vec<String>,
 }
 
 /// Hard-links (or copies, across filesystems) every file under `from` into `to`. Dot-files are
-/// left out, and without `archives` so are archives: the browser cannot read them (`bake` refuses
-/// them).
-pub(crate) fn mirror_assets(from: &Path, to: &Path, archives: bool) -> Result<Mirrored, String> {
+/// left out, and so are archives: the browser cannot read them (`bake` refuses them).
+fn mirror_assets(from: &Path, to: &Path) -> Result<Mirrored, String> {
     let mut mirrored = Mirrored::default();
     let mut stack = vec![PathBuf::new()];
     while let Some(relative) = stack.pop() {
@@ -207,7 +206,7 @@ pub(crate) fn mirror_assets(from: &Path, to: &Path, archives: bool) -> Result<Mi
             let entry = entry.map_err(|err| format!("{}: {err}", dir.display()))?;
             let name = entry.file_name();
             let name_text = name.to_string_lossy();
-            if name_text.starts_with('.') || (!archives && is_archive(&name_text)) {
+            if name_text.starts_with('.') || is_archive(&name_text) {
                 continue;
             }
             let source = entry.path();
@@ -220,18 +219,7 @@ pub(crate) fn mirror_assets(from: &Path, to: &Path, archives: bool) -> Result<Mi
                 continue;
             }
             let target = to.join(&relative);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|err| format!("{}: {err}", parent.display()))?;
-            }
-            // Link the file a symlink names, not the symlink, whose relative target would dangle.
-            let source = std::fs::canonicalize(&source)
-                .map_err(|err| format!("{}: {err}", source.display()))?;
-            if std::fs::hard_link(&source, &target).is_err() {
-                std::fs::copy(&source, &target).map_err(|err| {
-                    format!("{} -> {}: {err}", source.display(), target.display())
-                })?;
-            }
+            link_file(&source, &target)?;
             mirrored.files += 1;
             if name_text.to_ascii_lowercase().ends_with(".meta") {
                 let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
@@ -241,6 +229,21 @@ pub(crate) fn mirror_assets(from: &Path, to: &Path, archives: bool) -> Result<Mi
     }
     mirrored.metas.sort();
     Ok(mirrored)
+}
+
+/// Hard-links `source` at `target`, or copies it across filesystems, making the directories above.
+pub(crate) fn link_file(source: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    }
+    // Link the file a symlink names, not the symlink, whose relative target would dangle.
+    let source =
+        std::fs::canonicalize(source).map_err(|err| format!("{}: {err}", source.display()))?;
+    if std::fs::hard_link(&source, target).is_err() {
+        std::fs::copy(&source, target)
+            .map_err(|err| format!("{} -> {}: {err}", source.display(), target.display()))?;
+    }
+    Ok(())
 }
 
 fn is_archive(name: &str) -> bool {
@@ -294,7 +297,7 @@ mod tests {
         std::fs::write(from.join("pkg.zip"), "").unwrap();
         std::fs::write(from.join("pkg/sub/a.png.meta"), "").unwrap();
         let to = root.path().join("to");
-        let mirrored = mirror_assets(&from, &to, false).unwrap();
+        let mirrored = mirror_assets(&from, &to).unwrap();
         assert_eq!(mirrored.files, 2);
         assert_eq!(mirrored.metas, ["pkg/sub/a.png.meta"]);
         assert_eq!(

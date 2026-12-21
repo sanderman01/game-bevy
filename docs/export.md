@@ -12,6 +12,7 @@ cargo xtask ename_export linux --release
 - `<platform>` is `windows` (`x86_64-pc-windows-msvc`), `linux` (`x86_64-unknown-linux-gnu`) or
   `macos` (`aarch64-apple-darwin`).
 - `-p <package>` builds another binary than the workspace's default.
+- `--loose` ships every package as loose files instead of one `.zip` each.
 - `--out <dir>` writes somewhere other than `target/export/dist/<platform>`. The directory is
   replaced.
 - The build uses its own target dir, `target/export`, so it never waits on `target/`'s lock. A
@@ -45,6 +46,7 @@ package = "my_game_bin"     # the binary to build
 name = "mygame"             # the executable's name; the package's when left out
 features = ["audio_device"] # the package's features to build with
 assets = ["game"]           # directories under assets/ to ship; all of it when left out
+archive = true              # each package as one .zip; on when left out
 ```
 
 The package's default features are always off: by convention they are the development ones
@@ -53,8 +55,10 @@ The package's default features are always off: by convention they are the develo
 ## What the output is
 
 - The executable.
-- `assets/`, the listed asset directories as loose files, without dot-files. They are hard links
-  where the filesystem allows, so the directory costs no space; do not edit files in it.
+- `assets/`, the listed asset directories without dot-files. Each package in them is one
+  archive, `assets/game/core.zip` for `assets/game/core`; see [Package archives](#package-archives).
+  Everything else is loose files, hard links where the filesystem allows, so they cost no space;
+  do not edit files in the output.
 
 The game finds `assets/` beside its executable. Nothing else has to ship:
 
@@ -63,6 +67,44 @@ The game finds `assets/` beside its executable. Nothing else has to ship:
 - A release build for Windows should carry
   `#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]` in its
   `main.rs`, or a console window opens beside the game.
+
+## Package archives
+
+A directory holding a `package-info.toml` ships as `<directory>.zip`, which the game mounts as
+that directory ([asset archives](assets-archives.md)). A package of several hundred thousand loose
+files takes minutes to list at startup on a slow filesystem (Wine, a cold disk); its archive's
+index is one contiguous read. Under Proton, the scan of 427,000 assets went from over two minutes to
+four seconds.
+
+- The game must read `.zip`: the engine's `zip` feature has to be on in the exported build. The
+  export checks with `cargo tree` before building and stops when it is not, since such a game
+  starts and finds no packages.
+- `--loose`, or `archive = false` in the settings, ships loose files as before.
+- The archives are copies, not hard links: the output takes the packages' size on disk.
+- The asset root itself and a package nested in another package are not archived on their own.
+  Two outputs with one name, a package `core/` beside a file `core.zip`, stop the export.
+
+### The same files give the same bytes
+
+Delivery systems that diff builds, SteamPipe among them, upload and download only the parts of a
+file that changed. So an archive's bytes depend on nothing but its members' paths and contents:
+
+- Members are sorted by path, byte order, whatever order the filesystem lists them in.
+- Every member carries the same date (1980-01-01), mode (`rw-r--r--`) and "made by" system
+  (Unix), on every host. There are no extra fields, comments or directory entries.
+- Members are Stored, not compressed, so no compressor version is involved. Delivery systems
+  compress on their own, and the game reads a member with one positioned read.
+- The writer is the engine's own (`ename_xtask`'s `export/archive.rs`), not a crate whose
+  defaults could move. A test pins the bytes of a small archive.
+
+What still moves bytes:
+
+- A file that grows or shrinks shifts every member behind it in path order, and a changed file
+  rewrites its record in the directory at the end. The shifted bytes are unchanged, but a system
+  that cuts files into fixed-position chunks sees them as new. A package is the unit: split a
+  very large one into several packages to bound that.
+- The source files themselves: a checkout that rewrites line endings, or a generated asset whose
+  generator is not deterministic, gives different members.
 
 ## Building for another platform
 
@@ -88,7 +130,8 @@ Properties > Compatibility.
 
 - Proton does not show the game's log. To read it, run a batch file holding
   `mygame.exe > game.log 2>&1` with `umu-run cmd /c run.bat`.
-- Listing files is slow under Wine: a package of several hundred thousand loose files takes
-  minutes to scan at startup (428,000 tiles took over two minutes), far longer than natively.
+- Listing files is slow under Wine: with `--loose`, a package of several hundred thousand loose
+  files takes minutes to scan at startup (428,000 tiles took over two minutes), far longer than
+  natively.
 - Under Wine the engine turns accessibility tree updates off (`ename_engine::wine`): Wine's UI
   Automation crashes on the events AccessKit raises.

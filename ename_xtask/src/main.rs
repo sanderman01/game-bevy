@@ -134,6 +134,7 @@ fn main() -> ExitCode {
             platform,
             package,
             release,
+            loose,
             out,
         } => {
             let options = Export {
@@ -141,6 +142,7 @@ fn main() -> ExitCode {
                 package,
                 release,
                 out,
+                loose,
             };
             match export::export(&options, Path::new(policy::ASSET_ROOT)) {
                 Ok(()) => ExitCode::SUCCESS,

@@ -3308,6 +3308,7 @@ name = "ename_xtask"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
+ "crc32fast",
  "ename_application",
  "ename_asset_alias",
  "ename_asset_package",

@@ -1,10 +1,14 @@
 //! `ename_export`: a complete build of a game binary for one desktop platform, as one directory
 //! that can be zipped and handed out. See `docs/export.md`.
 //!
-//! The output holds the executable and `assets/`. Nothing else is needed beside them: the Windows
-//! build links the C runtime statically, so it asks for no redistributable.
+//! The output holds the executable and `assets/`, each package in it as one `.zip` unless that is
+//! turned off. Nothing else is needed beside them: the Windows build links the C runtime
+//! statically, so it asks for no redistributable.
 
-use crate::web::{mirror_assets, read_toml, remove_dir_if_present};
+mod archive;
+
+use crate::web::{link_file, read_toml, remove_dir_if_present};
+use ename_asset_package::PACKAGE_INFO_FILE;
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
@@ -72,6 +76,8 @@ pub struct Export {
     pub release: bool,
     /// `None` is [`DEFAULT_OUT`] and the platform's name.
     pub out: Option<PathBuf>,
+    /// Ship every package as loose files, whatever the workspace's `archive` setting says.
+    pub loose: bool,
 }
 
 /// `[workspace.metadata.ename.export]` in the workspace `Cargo.toml`.
@@ -86,6 +92,8 @@ struct Settings {
     features: Vec<String>,
     /// The directories under the asset root to ship. The whole root when left out.
     assets: Option<Vec<String>>,
+    /// Ship each package directory as one `.zip`. On when left out.
+    archive: Option<bool>,
 }
 
 impl Settings {
@@ -117,6 +125,11 @@ pub fn export(options: &Export, asset_root: &Path) -> Result<(), String> {
         .clone()
         .unwrap_or_else(|| Path::new(DEFAULT_OUT).join(platform.name()));
 
+    let archive = !options.loose && settings.archive.unwrap_or(true);
+    if archive {
+        check_reads_zip(&package, &settings.features, platform)?;
+    }
+
     let built = cargo_build(&package, &settings.features, options)?;
 
     remove_dir_if_present(&out)?;
@@ -128,18 +141,123 @@ pub fn export(options: &Export, asset_root: &Path) -> Result<(), String> {
 
     // The game looks for `assets/` beside its executable.
     let assets_out = out.join("assets");
-    let mut files = 0;
+    let mut shipped = Shipped::default();
     match &settings.assets {
         Some(dirs) => {
             for dir in dirs {
-                files += mirror_assets(&asset_root.join(dir), &assets_out.join(dir), true)?.files;
+                let (from, to) = (asset_root.join(dir), assets_out.join(dir));
+                ship_assets(&from, &to, archive, &mut shipped)?;
             }
         }
-        None => files += mirror_assets(asset_root, &assets_out, true)?.files,
+        // The asset root stays a directory even when it is itself a package.
+        None => ship_dir(asset_root, &assets_out, archive, &mut shipped)?,
     }
-    println!("linked {files} asset files");
+    println!(
+        "linked {} asset files, archived {} in {} packages",
+        shipped.linked, shipped.archived, shipped.archives
+    );
     println!("done: {}", out.display());
     Ok(())
+}
+
+/// What went into the output's `assets/`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Shipped {
+    /// Loose files, hard-linked.
+    linked: usize,
+    /// Files inside the archives.
+    archived: usize,
+    archives: usize,
+}
+
+/// Ships the directory `from` as `to`: as `<to>.zip` when it is a package and `archive` is on,
+/// as a directory otherwise.
+fn ship_assets(from: &Path, to: &Path, archive: bool, shipped: &mut Shipped) -> Result<(), String> {
+    if !(archive && from.join(PACKAGE_INFO_FILE).is_file()) {
+        return ship_dir(from, to, archive, shipped);
+    }
+    let mut zip = to.as_os_str().to_owned();
+    zip.push(".zip");
+    let zip = PathBuf::from(zip);
+    if let Some(parent) = zip.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    }
+    let archived = archive::archive_dir(from, &zip)?;
+    println!(
+        "archived {}: {} files, {} MiB",
+        zip.display(),
+        archived.files,
+        archived.bytes >> 20
+    );
+    shipped.archived += archived.files;
+    shipped.archives += 1;
+    Ok(())
+}
+
+/// Hard-links (or copies, across filesystems) the files in `from` into `to` and ships each
+/// directory in it with [`ship_assets`]. Dot-files are left out.
+fn ship_dir(from: &Path, to: &Path, archive: bool, shipped: &mut Shipped) -> Result<(), String> {
+    let entries = std::fs::read_dir(from).map_err(|err| format!("{}: {err}", from.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("{}: {err}", from.display()))?;
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let (source, target) = (entry.path(), to.join(&name));
+        // `metadata` follows symlinks: an asset tree is often one.
+        let metadata =
+            std::fs::metadata(&source).map_err(|err| format!("{}: {err}", source.display()))?;
+        if metadata.is_dir() {
+            ship_assets(&source, &target, archive, shipped)?;
+        } else {
+            link_file(&source, &target)?;
+            shipped.linked += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Fails unless the build of `package` mounts `.zip` files, which is the `zip` feature of
+/// `ename_asset_vfs`. Without it the game starts and finds no packages.
+fn check_reads_zip(package: &str, features: &[String], platform: Platform) -> Result<(), String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = Command::new(cargo);
+    command.args(["tree", "-p", package, "--target", platform.triple()]);
+    command.args(["--no-default-features", "-e", "normal", "--prefix", "none"]);
+    command.args(["-f", "{p} {f}"]);
+    if !features.is_empty() {
+        command.args(["--features", &features.join(",")]);
+    }
+    let output = command
+        .output()
+        .map_err(|err| format!("could not run cargo tree: {err}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo tree failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    if reads_zip(&String::from_utf8_lossy(&output.stdout)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "this build of {package} cannot read .zip packages: turn on the engine's `zip` \
+             feature for it, or export loose files with --loose or `archive = false`"
+        ))
+    }
+}
+
+/// Whether `cargo tree -f "{p} {f}"` lists `ename_asset_vfs` with its `zip` feature.
+fn reads_zip(tree: &str) -> bool {
+    tree.lines().any(|line| {
+        let mut words = line.split(' ');
+        // `name version (path) features`, and `(*)` on a repeat.
+        words.next() == Some("ename_asset_vfs")
+            && words
+                .nth(2)
+                .is_some_and(|features| features.split(',').any(|feature| feature == "zip"))
+    })
 }
 
 /// What `ename_export clean` removes.
@@ -251,7 +369,7 @@ mod tests {
     #[test]
     fn settings_come_from_workspace_metadata() {
         let manifest: toml::Table = "[workspace.metadata.ename.export]\npackage = \"game_bin\"\n\
-             name = \"game\"\nfeatures = [\"audio\"]\nassets = [\"game\"]"
+             name = \"game\"\nfeatures = [\"audio\"]\nassets = [\"game\"]\narchive = false"
             .parse()
             .unwrap();
         assert_eq!(
@@ -261,6 +379,7 @@ mod tests {
                 name: Some("game".into()),
                 features: vec!["audio".into()],
                 assets: Some(vec!["game".into()]),
+                archive: Some(false),
             }
         );
         assert_eq!(
@@ -291,6 +410,52 @@ mod tests {
             dirs(Some(Platform::Windows), true),
             [PathBuf::from("target/export/dist/windows")]
         );
+    }
+
+    #[test]
+    fn packages_become_archives_and_the_rest_stays_loose() {
+        let root = tempfile::tempdir().unwrap();
+        let from = root.path().join("assets");
+        for file in [
+            "game/core/package-info.toml",
+            "game/core/ships/a.glb",
+            "game/core/.hidden",
+            "game/readme.txt",
+            "mods/.gitkeep",
+        ] {
+            let path = from.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file).unwrap();
+        }
+
+        let archived = root.path().join("archived");
+        let mut shipped = Shipped::default();
+        ship_dir(&from, &archived, true, &mut shipped).unwrap();
+        let expected = Shipped {
+            linked: 1,
+            archived: 2,
+            archives: 1,
+        };
+        assert_eq!(shipped, expected);
+        assert!(archived.join("game/core.zip").is_file());
+        assert!(!archived.join("game/core").exists());
+        assert!(archived.join("game/readme.txt").is_file());
+
+        let loose = root.path().join("loose");
+        let mut shipped = Shipped::default();
+        ship_dir(&from, &loose, false, &mut shipped).unwrap();
+        assert_eq!(shipped.linked, 3);
+        assert!(loose.join("game/core/ships/a.glb").is_file());
+        assert!(!loose.join("game/core/.hidden").exists());
+    }
+
+    #[test]
+    fn the_zip_feature_is_read_from_cargo_tree() {
+        let with = "game v0.0.0 (/g) \nename_asset_vfs v0.0.0 (/e/ename_asset_vfs) bevy,zip\n";
+        let without = "ename_asset_vfs v0.0.0 (/e/ename_asset_vfs) bevy\nzip v9.0.3 \n";
+        assert!(reads_zip(with));
+        assert!(!reads_zip(without));
+        assert!(!reads_zip(""));
     }
 
     #[test]

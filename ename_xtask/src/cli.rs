@@ -40,12 +40,13 @@ pub enum Command {
     },
     /// `ename_web_serve [--dir <dir>] [--port <port>]` -- serves the browser build locally.
     WebServe { dir: Option<PathBuf>, port: u16 },
-    /// `ename_export <windows|linux|macos> [-p <package>] [--release] [--out <dir>]` -- a complete
-    /// build for one desktop platform.
+    /// `ename_export <windows|linux|macos> [-p <package>] [--release] [--loose] [--out <dir>]` -- a
+    /// complete build for one desktop platform.
     Export {
         platform: Platform,
         package: Option<String>,
         release: bool,
+        loose: bool,
         out: Option<PathBuf>,
     },
     /// `ename_export clean [<windows|linux|macos>] [--dist]` -- removes exports and their build
@@ -79,7 +80,7 @@ impl Display for CliError {
         match self {
             Self::NoCommand => write!(
                 f,
-                "usage: cargo xtask <ename_check|ename_fix|ename_content_build|ename_content_list|ename_mv <from> <to>|ename_dep_src <crate>|ename_image_info <asset>...|ename_gltf_info <asset> [--mesh <substring>] [--images]|ename_web_build [-p <package>] [--release] [--webgl2] [--out <dir>]|ename_web_serve [--dir <dir>] [--port <port>]|ename_export <windows|linux|macos> [-p <package>] [--release] [--out <dir>]|ename_export clean [<windows|linux|macos>] [--dist]>"
+                "usage: cargo xtask <ename_check|ename_fix|ename_content_build|ename_content_list|ename_mv <from> <to>|ename_dep_src <crate>|ename_image_info <asset>...|ename_gltf_info <asset> [--mesh <substring>] [--images]|ename_web_build [-p <package>] [--release] [--webgl2] [--out <dir>]|ename_web_serve [--dir <dir>] [--port <port>]|ename_export <windows|linux|macos> [-p <package>] [--release] [--loose] [--out <dir>]|ename_export clean [<windows|linux|macos>] [--dist]>"
             ),
             Self::Unknown(name) => write!(f, "unknown subcommand `{name}`"),
             Self::MvNeedsTwoPaths => write!(f, "ename_mv needs a <from> and a <to> path"),
@@ -221,11 +222,12 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, CliError
             }
             let platform =
                 Platform::parse(&name).ok_or(CliError::ExportNeedsPlatform(Some(name)))?;
-            let (mut package, mut release, mut out) = (None, false, None);
+            let (mut package, mut release, mut loose, mut out) = (None, false, false, None);
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "-p" | "--package" => package = Some(value(&mut args, "-p")?),
                     "--release" => release = true,
+                    "--loose" => loose = true,
                     "--out" => out = Some(value(&mut args, "--out")?.into()),
                     flag => return Err(CliError::UnknownFlag(flag.to_owned())),
                 }
@@ -234,6 +236,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, CliError
                 platform,
                 package,
                 release,
+                loose,
                 out,
             })
         }
@@ -301,11 +304,12 @@ mod tests {
     #[test]
     fn export_takes_a_platform_and_flags() {
         assert_eq!(
-            parse(args(&["ename_export", "windows", "--release"])),
+            parse(args(&["ename_export", "windows", "--release", "--loose"])),
             Ok(Command::Export {
                 platform: crate::export::Platform::Windows,
                 package: None,
                 release: true,
+                loose: true,
                 out: None,
             })
         );
