@@ -1,0 +1,21 @@
+docs/issues/wine-accessibility-crash-issue.md
+  s_b9ea2168497f4c::t_ac6315ccec706b 1-135
+ename_engine/src/wine.rs
+  s_b9ea2168497f4c::t_5b8990eba9a64e 9-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3e795cf7e37881f88c241b6aad17d2c2e77b6710",
+  "prompts": {},
+  "sessions": {
+    "s_b9ea2168497f4c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "53394ca2-3806-4566-acee-40a5b68a450f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
