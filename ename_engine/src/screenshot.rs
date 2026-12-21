@@ -346,6 +346,7 @@ fn write_png(
     std::fs::create_dir_all(directory).map_err(|err| write_error(err.to_string()))?;
     // A uniquely named file in the same directory, renamed into place: a reader never sees a
     // partial PNG, and two captures to one path cannot write into the same temporary file.
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only the unix arm mutates it"))]
     let mut builder = tempfile::Builder::new();
     // `tempfile` makes its files owner-only, and the rename would keep that. 0o666 less the
     // umask is what creating the file directly would have given.
