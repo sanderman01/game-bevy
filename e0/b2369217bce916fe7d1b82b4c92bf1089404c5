@@ -1,0 +1,19 @@
+ename_engine/src/screenshot.rs
+  s_b9ea2168497f4c::t_86354f7dd922b1 349
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e0b2369217bce916fe7d1b82b4c92bf1089404c5",
+  "prompts": {},
+  "sessions": {
+    "s_b9ea2168497f4c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "53394ca2-3806-4566-acee-40a5b68a450f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
