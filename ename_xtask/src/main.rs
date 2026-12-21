@@ -150,6 +150,22 @@ fn main() -> ExitCode {
                 }
             }
         }
+        cli::Command::ExportClean {
+            platform,
+            dist_only,
+        } => {
+            let options = export::Clean {
+                platform,
+                dist_only,
+            };
+            match export::clean(options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("ename_export clean: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         cli::Command::ImageInfo { assets } => {
             let Some(load_order_path) = load_order_path_for(&assets) else {
                 return ExitCode::FAILURE;

@@ -17,6 +17,24 @@ cargo xtask ename_export linux --release
 - The build uses its own target dir, `target/export`, so it never waits on `target/`'s lock. A
   first build compiles the whole graph again.
 
+## Cleaning up
+
+A release build cache is several gigabytes per platform. `ename_export clean` removes it:
+
+```sh
+cargo xtask ename_export clean                  # all of target/export
+cargo xtask ename_export clean windows          # that platform's build cache and its output
+cargo xtask ename_export clean --dist           # only the outputs, target/export/dist
+cargo xtask ename_export clean windows --dist   # only target/export/dist/windows
+```
+
+- With a platform, the build scripts and proc macros the platforms share stay
+  (`target/export/debug`, `target/export/release`); the next export of it still recompiles the
+  rest.
+- With `--dist` the build cache stays, so the next export only links and copies.
+- A directory written with `--out` is not tracked and stays. The game's sources are untouched:
+  removing the hard-linked `assets/` removes links, not the files.
+
 ## Settings
 
 The workspace `Cargo.toml` says what to ship:

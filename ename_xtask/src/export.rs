@@ -142,6 +142,45 @@ pub fn export(options: &Export, asset_root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What `ename_export clean` removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clean {
+    /// `None` is every platform, and the build scripts and proc macros they share.
+    pub platform: Option<Platform>,
+    /// Only the exported directories; the build cache stays, so the next export is quick.
+    pub dist_only: bool,
+}
+
+impl Clean {
+    /// The directories to remove, relative to the workspace root.
+    fn dirs(self) -> Vec<PathBuf> {
+        let dist = Path::new(DEFAULT_OUT);
+        match (self.platform, self.dist_only) {
+            (None, false) => vec![TARGET_DIR.into()],
+            (None, true) => vec![dist.into()],
+            (Some(platform), false) => vec![
+                dist.join(platform.name()),
+                Path::new(TARGET_DIR).join(platform.triple()),
+            ],
+            (Some(platform), true) => vec![dist.join(platform.name())],
+        }
+    }
+}
+
+/// Removes what exports left in the workspace at the current directory. A directory given with
+/// `--out` is not known here and stays.
+pub fn clean(options: Clean) -> Result<(), String> {
+    for dir in options.dirs() {
+        if dir.exists() {
+            remove_dir_if_present(&dir)?;
+            println!("removed {}", dir.display());
+        } else {
+            println!("nothing at {}", dir.display());
+        }
+    }
+    Ok(())
+}
+
 /// Runs the build and returns the executable it wrote.
 fn cargo_build(package: &str, features: &[String], options: &Export) -> Result<PathBuf, String> {
     let platform = options.platform;
@@ -227,6 +266,30 @@ mod tests {
         assert_eq!(
             Settings::read(&toml::Table::new()).unwrap(),
             Settings::default()
+        );
+    }
+
+    #[test]
+    fn clean_stays_inside_the_export_target_dir() {
+        let dirs = |platform, dist_only| {
+            Clean {
+                platform,
+                dist_only,
+            }
+            .dirs()
+        };
+        assert_eq!(dirs(None, false), [PathBuf::from("target/export")]);
+        assert_eq!(dirs(None, true), [PathBuf::from("target/export/dist")]);
+        assert_eq!(
+            dirs(Some(Platform::Windows), false),
+            [
+                PathBuf::from("target/export/dist/windows"),
+                PathBuf::from("target/export/x86_64-pc-windows-msvc"),
+            ]
+        );
+        assert_eq!(
+            dirs(Some(Platform::Windows), true),
+            [PathBuf::from("target/export/dist/windows")]
         );
     }
 

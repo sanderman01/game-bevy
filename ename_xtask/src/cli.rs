@@ -48,6 +48,12 @@ pub enum Command {
         release: bool,
         out: Option<PathBuf>,
     },
+    /// `ename_export clean [<windows|linux|macos>] [--dist]` -- removes exports and their build
+    /// cache.
+    ExportClean {
+        platform: Option<Platform>,
+        dist_only: bool,
+    },
 }
 
 /// Why the command line could not be read.
@@ -73,7 +79,7 @@ impl Display for CliError {
         match self {
             Self::NoCommand => write!(
                 f,
-                "usage: cargo xtask <ename_check|ename_fix|ename_content_build|ename_content_list|ename_mv <from> <to>|ename_dep_src <crate>|ename_image_info <asset>...|ename_gltf_info <asset> [--mesh <substring>] [--images]|ename_web_build [-p <package>] [--release] [--webgl2] [--out <dir>]|ename_web_serve [--dir <dir>] [--port <port>]|ename_export <windows|linux|macos> [-p <package>] [--release] [--out <dir>]>"
+                "usage: cargo xtask <ename_check|ename_fix|ename_content_build|ename_content_list|ename_mv <from> <to>|ename_dep_src <crate>|ename_image_info <asset>...|ename_gltf_info <asset> [--mesh <substring>] [--images]|ename_web_build [-p <package>] [--release] [--webgl2] [--out <dir>]|ename_web_serve [--dir <dir>] [--port <port>]|ename_export <windows|linux|macos> [-p <package>] [--release] [--out <dir>]|ename_export clean [<windows|linux|macos>] [--dist]>"
             ),
             Self::Unknown(name) => write!(f, "unknown subcommand `{name}`"),
             Self::MvNeedsTwoPaths => write!(f, "ename_mv needs a <from> and a <to> path"),
@@ -192,6 +198,27 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, CliError
         }
         "ename_export" => {
             let name = args.next().ok_or(CliError::ExportNeedsPlatform(None))?;
+            if name == "clean" {
+                let (mut platform, mut dist_only) = (None, false);
+                for arg in args {
+                    match arg.as_str() {
+                        "--dist" => dist_only = true,
+                        flag if flag.starts_with('-') => {
+                            return Err(CliError::UnknownFlag(flag.to_owned()));
+                        }
+                        name => {
+                            platform = Some(
+                                Platform::parse(name)
+                                    .ok_or(CliError::ExportNeedsPlatform(Some(name.to_owned())))?,
+                            );
+                        }
+                    }
+                }
+                return Ok(Command::ExportClean {
+                    platform,
+                    dist_only,
+                });
+            }
             let platform =
                 Platform::parse(&name).ok_or(CliError::ExportNeedsPlatform(Some(name)))?;
             let (mut package, mut release, mut out) = (None, false, None);
@@ -289,6 +316,28 @@ mod tests {
         assert_eq!(
             parse(args(&["ename_export", "amiga"])),
             Err(CliError::ExportNeedsPlatform(Some("amiga".into())))
+        );
+    }
+
+    #[test]
+    fn export_clean_takes_an_optional_platform() {
+        assert_eq!(
+            parse(args(&["ename_export", "clean"])),
+            Ok(Command::ExportClean {
+                platform: None,
+                dist_only: false,
+            })
+        );
+        assert_eq!(
+            parse(args(&["ename_export", "clean", "windows", "--dist"])),
+            Ok(Command::ExportClean {
+                platform: Some(crate::export::Platform::Windows),
+                dist_only: true,
+            })
+        );
+        assert_eq!(
+            parse(args(&["ename_export", "clean", "--release"])),
+            Err(CliError::UnknownFlag("--release".into()))
         );
     }
 
