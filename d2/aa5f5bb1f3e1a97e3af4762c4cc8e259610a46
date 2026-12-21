@@ -1,0 +1,31 @@
+ename_xtask/src/main.rs
+  s_b9ea2168497f4c::t_36e916a2be1041 153-168
+docs/export.md
+  s_b9ea2168497f4c::t_4016a2dbb115ec 20-37
+ename_xtask/src/export.rs
+  s_b9ea2168497f4c::t_1e8d2afdf19827 273-295
+  s_b9ea2168497f4c::t_f9be7003ae3ec7 145-183
+  s_b9ea2168497f4c::t_b30c7622855240 272
+ename_xtask/src/cli.rs
+  s_b9ea2168497f4c::t_1f61eda2d0e694 82
+  s_b9ea2168497f4c::t_9de6564ab6115e 201-221
+  s_b9ea2168497f4c::t_4291d45224e15f 323-343
+  s_b9ea2168497f4c::t_e3d6e750193fca 51-56
+  s_b9ea2168497f4c::t_0784952d950785 322
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d2aa5f5bb1f3e1a97e3af4762c4cc8e259610a46",
+  "prompts": {},
+  "sessions": {
+    "s_b9ea2168497f4c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "53394ca2-3806-4566-acee-40a5b68a450f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
