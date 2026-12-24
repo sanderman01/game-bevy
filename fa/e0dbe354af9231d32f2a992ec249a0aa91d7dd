@@ -1,0 +1,19 @@
+README.md
+  s_e59bbc55d70181::t_564362b17ff01f 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fae0dbe354af9231d32f2a992ec249a0aa91d7dd",
+  "prompts": {},
+  "sessions": {
+    "s_e59bbc55d70181": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e59bbc55d70181",
+        "model": "unknown"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
