@@ -32,7 +32,7 @@ I tend to be hands-on, giving agents small tasks and frequent human judgment.
 
 I try to review most changes with a careful human eye, but code quality may still
 vary as a result of using these tools, as not every piece of code gets the same level of human review attention.
-Some area of the code and docs I consider good quality, while others are best considered as AI slop to be cleaned up later.
+This is a work in progress, and some areas are more polished than others.
 
 ## Status
 
