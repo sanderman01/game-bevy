@@ -136,9 +136,11 @@ fn resize_game_view(
     }
 
     // With the editor UI hidden the stage camera draws straight into the window, as in a
-    // shipping build.
+    // shipping build. An image that is not the tab's is the game's own, such as a lower render
+    // resolution, and stays.
     if editor_ui.hidden {
-        if !matches!(&*render_target, RenderTarget::Window(WindowRef::Primary)) {
+        if matches!(&*render_target, RenderTarget::Image(current) if current.handle == target.image)
+        {
             *render_target = RenderTarget::Window(WindowRef::Primary);
         }
         return;
