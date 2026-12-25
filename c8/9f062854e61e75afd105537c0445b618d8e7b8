@@ -1,0 +1,19 @@
+ename_editor/src/game_view.rs
+  s_5305acd2825aa7::t_aecfa357ca1d57 139-140,142-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c89f062854e61e75afd105537c0445b618d8e7b8",
+  "prompts": {},
+  "sessions": {
+    "s_5305acd2825aa7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ec33d9b-a418-402d-a866-eaea86b17428",
+        "model": "unknown"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
