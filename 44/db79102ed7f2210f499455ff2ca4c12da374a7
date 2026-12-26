@@ -1,0 +1,54 @@
+docs/design/crate-layout.md
+  s_18427f008ff502::t_3481b7d864f219 166-168
+  s_18427f008ff502::t_2a427dcfebd4b0 27,29-31
+docs/agent-environment.md
+  s_18427f008ff502::t_1549af4875c1f7 92-96
+docs/issues/scene-view-offscreen-issue.md
+  s_18427f008ff502::t_a7bc80ff536937 57
+  s_18427f008ff502::t_e6587a040fdd40 10-11
+  s_18427f008ff502::t_a551483a45090a 45
+  s_18427f008ff502::t_46054f1603fef2 135-136
+  s_18427f008ff502::t_70187c2b07742e 38
+  s_18427f008ff502::t_bc0778ac21dee0 70
+  s_18427f008ff502::t_66e3f8b21a41c9 19-21
+  s_18427f008ff502::t_97724049ba0c3b 43
+  s_18427f008ff502::t_5650ad4ffcb4d1 31
+  s_18427f008ff502::t_251efae767dabe 33
+docs/code-style.md
+  s_18427f008ff502::t_656b2685a2421f 14
+docs/design/agent-tooling.md
+  s_18427f008ff502::t_d5d6a93db8d2e2 378
+  s_18427f008ff502::t_c638d9dce456cb 125-131
+  s_18427f008ff502::t_a31bbad60644b2 124
+  s_18427f008ff502::t_56ba29751f05c3 221
+docs/agent-tools.md
+  s_18427f008ff502::t_3d68ccad8d261a 1145
+docs/design/video-capture.md
+  s_18427f008ff502::t_d066e75a6cc9e3 94-95
+  s_18427f008ff502::t_7621bfe8f5ec77 22
+docs/design/floating-origin.md
+  s_18427f008ff502::t_bcb031166a8b07 90-91
+docs/design.md
+  s_18427f008ff502::t_f08204648e1109 155-156
+  s_18427f008ff502::t_32062c426ff945 144-145
+docs/bevy-best-practices.md
+  s_18427f008ff502::t_35f344b7137121 8
+  s_18427f008ff502::t_50f14b68c700b9 14
+  s_18427f008ff502::t_638683eee6e107 31,34-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "44db79102ed7f2210f499455ff2ca4c12da374a7",
+  "prompts": {},
+  "sessions": {
+    "s_18427f008ff502": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18140a9a-b2e1-47ca-8c43-90ecd44e8986",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": null
+    }
+  }
+}
