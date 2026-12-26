@@ -3,7 +3,7 @@
 Bevy and the kitchen sink.
 
 `ename` is an opinionated game engine distribution: a set of Rust crates on top of
-[Bevy](https://bevyengine.org). It relates to Bevy the way Ubuntu relates to Linux, or LazyVim
+[Bevy](https://bevy.org). It relates to Bevy the way Ubuntu relates to Linux, or LazyVim
 to Neovim.
 
 Bevy is the framework. It owns the main loop, the ECS and the plugin model, and it stays minimal
@@ -11,7 +11,7 @@ on purpose. `ename` does not change that model. It adds pre-wired plugins, tools
 pipeline inside it, picking the integrations for you:
 
 - An editor (`egui` for now, while we wait for the bevy editor)
-- In-game log event buffer and console with filtering
+- In-game log event buffer, and an editor console with filtering
 - Asset naming, referencing, and packaging
 - Stage loading (scenes/worlds)
 - A BRP socket and an MCP sidecar, so a coding agent can inspect and drive the running game
@@ -41,7 +41,7 @@ stability promise of any kind. Names, APIs and on-disk file formats change witho
 
 Codenamed `ename` until I decide the actual name.
 
-Requires bevy = "0.19".
+Requires bevy = "0.20".
 
 ## The crates
 
@@ -50,16 +50,18 @@ Requires bevy = "0.19".
 | `example_game_bin` | Minimal example binary: engine plus game, no editor or agent tooling. |
 | `example_game_editor_bin` | Example binary with the editor and agent tooling linked in. |
 | `example_game_lib` | Where game-specific gameplay code goes. |
-| `ename_engine` | Core runtime layer: camera rig, `big_space` floating origin, Avian physics glue, input, time control, log capture. |
-| `ename_editor` | egui editor: dock layout, `Window` menu windows (hierarchy, inspector, console), selection, viewport, gizmos. Game-agnostic. |
+| `ename_engine` | Core runtime layer: camera rig, `big_space` floating origin, Avian physics glue, input, time control, log capture, stage loading, save sections, screenshots and video, performance sampling, command registry. |
+| `ename_editor` | egui editor: dock layout, `Window` menu windows (hierarchy, inspector, resources, assets, console), selection, viewport, gizmos. Game-agnostic. |
+| `ename_application` | Where a game keeps its per-user files: persistent data and cache directories per OS. |
+| `ename_asset_vfs` | Reading the asset tree as a filesystem, with `.zip` and `.tar` archives mounted as directories. |
 | `ename_asset_alias` | Addressing an asset by name. `asset_server.load("alias://core::airship")` instead of a path. |
 | `ename_asset_package` | Content packages: manifests, versions, load order, overrides. |
 | `ename_asset_content` | Where the previous two meet, plus the plugin that installs both. |
 | `ename_storage` | User storage for saves and presets: transactions over pluggable backends, a journaled filesystem backend. |
 | `ename_filesystem_cache` | Disk cache for derived data such as baked textures: content-hashed keys, checksummed entries, pruning. |
 | `ename_remote` | BRP server and custom methods for agent access. (Development only, never ship it.) |
-| `ename_mcp` | MCP sidecar process. Lets a coding agent read and change the running game's world. |
-| `ename_xtask` | Command line content pipeline tooling. |
+| `ename_mcp` | MCP sidecar process. Lets a coding agent read and change the running game's world. Also the editor launcher behind `cargo game`. |
+| `ename_xtask` | Command line tooling: content pipeline, asset inspection, browser build, desktop export. |
 
 Dependencies point down only. The editor never links into a shipping build.
 
@@ -68,7 +70,17 @@ Dependencies point down only. The editor never links into a shipping build.
 - [docs/design.md](docs/design.md) -- decisions and why.
 - [docs/code-style.md](docs/code-style.md) -- how the Rust is written.
 - [docs/conventions.md](docs/conventions.md) -- axes, units, socket names, import settings.
+- [docs/assets-aliases.md](docs/assets-aliases.md) -- how an asset gets a name.
+- [docs/assets-packages.md](docs/assets-packages.md) -- search paths, manifests, load order.
+- [docs/assets-catalog.md](docs/assets-catalog.md) -- content kinds and their descriptors.
+- [docs/assets-archives.md](docs/assets-archives.md) -- reading `.zip` and `.tar` files as directories.
+- [docs/user-storage.md](docs/user-storage.md) -- files and transactions for saves and other player data.
+- [docs/save-sections.md](docs/save-sections.md) -- versioned sections of saved state, and migrations.
+- [docs/web.md](docs/web.md) -- the browser build.
+- [docs/export.md](docs/export.md) -- the desktop export.
 - [docs/agent-tools.md](docs/agent-tools.md) -- driving the running game from a coding agent.
+- [docs/agent-environment.md](docs/agent-environment.md) -- machine and repo facts for coding agents.
+- [docs/known-crashes.md](docs/known-crashes.md) -- crashes the engine is known to have.
 
 ## Contributing
 
