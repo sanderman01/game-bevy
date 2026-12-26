@@ -24,10 +24,11 @@ lists both prefixes.
 example_game_bin (bin)        -> ename_engine, example_game_lib
 example_game_editor_bin (bin) -> ename_engine, example_game_lib, ename_editor, ename_remote
 ename_remote                  -> ename_engine
-example_game_lib              -> ename_engine, ename_asset_alias
+example_game_lib              -> ename_engine
 ename_editor                  -> ename_engine
-ename_engine                  -> ename_application, ename_asset_content, ename_filesystem_cache,
-                                 ename_storage, bevy, avian3d, big_space, serde, schemars, texpresso
+ename_engine                  -> ename_application, ename_asset_alias, ename_asset_content,
+                                 ename_filesystem_cache, ename_storage, bevy, avian3d, big_space,
+                                 serde, schemars, texpresso
 ename_application             -> dirs, thiserror   (no first-party deps, no bevy)
 ename_filesystem_cache        -> ename_application, blake3, bytemuck, tracing   (no bevy)
 ename_storage                 -> futures-lite, thiserror, tracing   (no first-party deps)
@@ -162,10 +163,9 @@ it, so a layer above the engine never has to name that big_space system itself.
 
 A third-party type that crosses a boundary is re-exported by the crate that owns the dependency.
 `ename_engine::bigspace` re-exports the `big_space` `Grid` and `CellCoord` the editor needs, so
-`ename_editor` never names the git-pinned dependency itself. `example_game_lib` still depends on
-`big_space` directly, for `spawn_big_space` and the floating-origin components. The cost this does
-not avoid is that `bigspace::grid` exposes `big_space::Grid` in its signatures, so every consumer
-of `ename_engine` is pinned to that git revision. That is accepted deliberately for now.
+neither `ename_editor` nor `example_game_lib` depends on `big_space` itself. The cost this does not
+avoid is that `bigspace::grid` exposes `big_space::Grid` in its signatures, so every consumer of
+`ename_engine` is pinned to the engine's `big_space` version. That is accepted deliberately for now.
 
 Functionality crosses to the side channel as commands, not as BRP methods. `editor.get_view` /
 `editor.set_view` read the dock, which is private to `ename_editor`, so the editor registers them

@@ -7,8 +7,8 @@ The airshipgame workaround stays. Neither fix is being pursued now:
 - The offscreen move also needs a change to Bevy's transform gizmo, either upstream or a vendored
   copy (see [Gizmo](#gizmo)). That makes it at least as costly as fixing Bevy's depth pyramid.
 - We don't want to upstream the issue right now.
-- Bevy 0.20.0 has the same bug and the same gizmo limits (see [Bevy 0.20](#bevy-020)), so
-  upgrading changes nothing.
+- Bevy 0.20.1, which the project now uses, has the same bug and the same gizmo limits (see
+  [Bevy 0.20](#bevy-020)).
 
 Reopen this when one of these happens: Bevy fixes the viewport offset; we decide to patch
 Bevy; or Scene View GPU timings or occlusion culling become necessary.
@@ -16,9 +16,9 @@ Bevy; or Scene View GPU timings or occlusion culling become necessary.
 ## Problem
 
 The Scene View's `EditorCamera` draws into the window and is cropped to the dock tab with
-`camera.viewport` (`ename_editor/src/viewport.rs`). Bevy 0.19.1's GPU occlusion culling
-breaks on a camera that has a viewport. It wrongly culls visible meshes, so whole mesh batches
-disappear in the Scene View.
+`camera.viewport` (`ename_editor/src/viewport.rs`). Bevy's GPU occlusion culling breaks on a
+camera that has a viewport (seen on 0.19.1; the 0.20.1 source has the same cause). It wrongly
+culls visible meshes, so whole mesh batches disappear in the Scene View.
 
 Repro (airshipgame): the Scene View, about 2.5 km up over forested terrain, showed
 square terrain tiles with no land cover. The camera was still. Removing `OcclusionCulling`
@@ -28,21 +28,21 @@ from the Editor Camera filled the tiles; adding it back emptied them again.
 
 - Bevy sizes a camera's depth texture to the whole render target (the window), not to the
   viewport.
-- `downsample_depth.wgsl` `load_mip_0` builds the occlusion depth pyramid from the whole
+- `downsample_depth.wesl` `load_mip_0` builds the occlusion depth pyramid from the whole
   depth texture, starting at (0,0), with no viewport offset.
-- `mesh_preprocess.wgsl` maps each mesh's bounds to UVs in viewport coordinates.
+- `mesh_preprocess.wesl` maps each mesh's bounds to UVs in viewport coordinates.
 - With a viewport such as 1535×990 at (385,46) in a 2560×1382 window, the culling test samples
   the wrong region of the pyramid. A visible mesh is culled wherever that region holds depth
   nearer than the mesh.
 
-Evidence in the 0.19.1 source:
+Evidence in the 0.20.1 source:
 
 - `prepare_view_depth_pyramids` (`bevy_core_pipeline/src/mip_generation/experimental/depth.rs`)
   sizes the pyramid from `view.viewport.zw()`, the viewport's size, so Bevy does mean to support
   viewports.
-- `load_mip_0` (`downsample_depth.wgsl`) fills it from `textureDimensions(mip_0)`, the whole
+- `load_mip_0` (`downsample_depth.wesl`) fills it from `textureDimensions(mip_0)`, the whole
   depth texture, starting at (0,0). It never applies `viewport.xy`.
-- `occlusion_culling.wgsl` `get_occluder_depth` indexes the pyramid with the mesh's viewport UV.
+- `occlusion_culling.wesl` `get_occluder_depth` indexes the pyramid with the mesh's viewport UV.
 
 The `OcclusionCulling` docs list `DepthPrepass` as required and deferred shading as
 incompatible. They say nothing against viewports. Their only warning is a general one: the
@@ -54,7 +54,7 @@ Not yet done: a Bevy-only repro, such as the `split_screen` example with `DepthP
 
 ## Bevy 0.20
 
-Compared with the 0.20.0 source: nothing fixes this issue or makes either fix easier.
+What changed from 0.19.1 to 0.20: nothing that fixes this issue or makes either fix easier.
 
 - Culling: the depth texture is still sized to `physical_target_size` (`core_3d/mod.rs`), the
   pyramid to `view.viewport.zw()`, and `load_mip_0` (now `downsample_depth.wesl`) still reads
@@ -67,7 +67,7 @@ Compared with the 0.20.0 source: nothing fixes this issue or makes either fix ea
 
 ## Current workaround (airshipgame, not the engine)
 
-`airshipgame-lib/src/atmosphere.rs` `cull_occluded_on_full_targets` runs in `Last`, after the
+`airshipgame_world/src/atmosphere.rs` `cull_occluded_on_full_targets` runs in `Last`, after the
 editor sets viewports in `PostUpdate`. It removes `OcclusionCulling` from any camera with a
 viewport and keeps it on cameras without one. The Scene View therefore runs without occlusion
 culling. GPU timings differ between the views, so they must be taken in the Game View.
@@ -132,5 +132,5 @@ the `viewport` from the `TransformGizmoCamera`. It never copies the target.
 Fix Bevy so the depth pyramid honours the viewport offset: pass `viewport.xy` to the downsample
 shader and add it to `st` in `load_mip_0`, and check that the virtual-size math uses the
 viewport size, not the texture size. That helps every viewport camera. Until it lands upstream,
-we could carry it on 0.19.1 with `[patch.crates-io]` for `bevy_core_pipeline`; it should port
-to 0.20 almost unchanged. This is the smaller change of the two.
+we could carry it with `[patch.crates-io]` for `bevy_core_pipeline`. This is the smaller change of
+the two.

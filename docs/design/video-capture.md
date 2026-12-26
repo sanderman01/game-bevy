@@ -19,7 +19,7 @@ Rejected:
 - An image sequence encoded afterwards. Encoding a PNG per frame costs more than the H.264 encode,
   and the temporary files run to gigabytes.
 - `bevy_capture` 0.6 records headless apps only, with no window capture. `bevy_image_export` writes
-  image sequences. `bevy_tape` needs a newer wgpu than Bevy 0.19.
+  image sequences. `bevy_tape` 0.1.1 needs Bevy 0.19, not 0.20 (2026-12-26).
 - GPU zero-copy (DMA-BUF into VAAPI or Vulkan Video). Weeks of `unsafe`, platform-specific interop
   to save a 1.5-byte-per-pixel readback.
 - Bevy's `Screenshot` per frame, the first version. Every capture allocated a texture and a
@@ -91,8 +91,8 @@ one pipe write for 10 seconds, or that has not finished within 60 seconds of its
 
 **Bevy items this depends on**, the checklist for an upgrade: `RenderGraph` and
 `RenderGraphSystems::Finish`; `RenderSystems::PrepareViews`, `prepare_view_attachments` and
-`prepare_view_targets`; `ViewTargetAttachments` and `OutputColorAttachment`; `ExtractedWindows`
-(a per-window component from Bevy 0.20); `RenderAssets<GpuImage>`; `RenderDevice`, `RenderQueue`;
+`prepare_view_targets`; `ViewTargetAttachments` and `OutputColorAttachment`; `ExtractedWindow`
+(a component per window since Bevy 0.20); `RenderAssets<GpuImage>`; `RenderDevice`, `RenderQueue`;
 `ExtractSchedule` and `Extract`; and wgpu's `map_async`/`get_mapped_range` (a `Result` from wgpu
 30).
 

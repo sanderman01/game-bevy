@@ -121,13 +121,14 @@ command call, and the game resolves relative paths against it. The game's own wo
 is wherever it was launched from, which under airshipgame is not the directory the agent works in.
 
 **`ename_dep_src` reads `cargo metadata`.** Agents kept reading the wrong copy of a dependency: an
-older registry version, or the registry `big_space` instead of the git checkout. `cargo metadata
---locked --offline` already names each resolved package's `manifest_path`, registry and git alike,
-so `cargo xtask ename_dep_src <crate>` prints that directory. Parsing `Cargo.lock` would mean
-reimplementing cargo's checkout path hashing. It is parsed with `serde_json` into three-field
-structs; the `cargo_metadata` crate would add dependencies for no gain. It passes
-`--all-features`, because without it metadata leaves out lock entries that only optional
-features reach, and retries without it if an offline run fails on a crate never downloaded.
+older registry version, or the registry copy of `big_space` while the project used a git checkout
+of it. `cargo metadata --locked --offline` already names each resolved package's `manifest_path`,
+registry and git alike, so `cargo xtask ename_dep_src <crate>` prints that directory. Parsing
+`Cargo.lock` would mean reimplementing cargo's checkout path hashing. It is parsed with
+`serde_json` into three-field structs; the `cargo_metadata` crate would add dependencies for no
+gain. It passes `--all-features`, because without it metadata leaves out lock entries that only
+optional features reach, and retries without it if an offline run fails on a crate never
+downloaded.
 
 **Read-only reviewers do not run tests.** Cargo cannot take its build lock in a read-only
 sandbox. Running the implementer's prebuilt test binaries instead was rejected: they are only as
@@ -217,7 +218,7 @@ a non-glam type, a variant name two variants match) stay errors. `strict: true` 
 
 **Short type names everywhere, ambiguity an error.** The resolver lives in
 `ename_engine::command` beside `EntityTarget`, so `wait.until` resolves the same way. A component
-type is `ReflectComponent` without `ReflectResource`, because in Bevy 0.19 every resource
+type is `ReflectComponent` without `ReflectResource`, because in Bevy 0.20 every resource
 registers `ReflectComponent` too. The position guard (no `Transform.translation`, no `CellCoord`)
 runs in the game after resolution, compared by `TypeId`, so a short name cannot get past it.
 
@@ -374,7 +375,7 @@ and inside archives. They use `gltf` with exactly `bevy_gltf`'s features and `im
 `jpeg`, so the workspace build unifies nothing new into Bevy. `gltf`'s typed API unwraps index
 references, so a file is validated first and one that fails gets a raw-JSON summary.
 
-**Asset state is enumerated through the alias index.** Bevy 0.19 keeps `AssetInfos` private,
+**Asset state is enumerated through the alias index.** Bevy 0.20 keeps `AssetInfos` private,
 so `asset.list` walks `ContentIndex` and asks `AssetServer::get_path_ids` for each alias's
 `alias://` path and physical path: ids only, so listing never keeps an asset alive. A labeled
 load's root handle drops after load, so labeled sub-assets are found by walking

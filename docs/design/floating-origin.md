@@ -87,8 +87,8 @@ earlier one defers. No hand-written `ApplyDeferred`.
 ## When a grid goes away
 
 A `GridFollowCamera` is a descendant of its grid, so a grid's despawn would take the camera with
-it. Two observers on `Grid` rescue it instead, through one function: `On<Despawn, Grid>` and
-`On<Remove, Grid>`. Each finds every follower below the grid, at any depth, places it at its pose
+it. Two observers on `Grid` rescue it instead, through one function: `On<Despawn<Grid>>` and
+`On<Remove<Grid>>`. Each finds every follower below the grid, at any depth, places it at its pose
 in the root grid's frame while every enclosing grid is still readable, takes it out of its
 parent's `Children`, and queues the detach (no `ChildOf` or `CellCoord`, a plain `Transform`, a
 frozen anchor despawned). Rescuing at any depth matters for a cascade: despawning a root reaches a

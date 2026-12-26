@@ -141,9 +141,8 @@ A binary aunched straight from `target/` falls back to Bevy's executable-directo
   game-as-plugin structure, a different crate graph from [crate layout](design/crate-layout.md).
 - **`docs/bevy-best-practices.md`.** 575 lines written against Bevy 0.11-0.14 with an outdated-API
   table at the top. Background reading or dead weight, undecided.
-- **Publishing.** `big_space` is a git dependency pinned to a rev, and crates.io rejects any crate
-  with one. Versioning the engine crates means git tags, not crates.io, unless big_space gets a
-  release or is vendored.
+- **Publishing.** No git dependency rules out crates.io any more, now that `big_space` comes from
+  there. Whether the engine crates are versioned there or with git tags is undecided.
 
 ## Known gaps
 
@@ -153,8 +152,8 @@ A binary aunched straight from `target/` falls back to Bevy's executable-directo
   The [commands](design/commands.md) in `ename_engine::command` are not that layer: they expose
   functionality to the agent tools and a future console, and record nothing to undo.
 - `ename_engine::bigspace::grid` exposes `big_space::Grid` in its signatures, so every consumer is
-  pinned to that git revision. Accepted deliberately; newtype it if the engine is ever consumed
-  outside this workspace.
+  pinned to the engine's `big_space` version. Accepted deliberately; newtype it if the engine is
+  ever consumed outside this workspace.
 - The asset crates and `example_game_lib` have integration tests that run a headless `App`
   (`ename_asset_alias/tests/alias_reader.rs` and `alias_scan.rs`,
   `ename_asset_content/tests/alias_source.rs`,

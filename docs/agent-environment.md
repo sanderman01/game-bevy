@@ -89,12 +89,11 @@ before relying on them.
 ## Dependency source
 
 - `cargo xtask ename_dep_src <crate>` prints the directory cargo compiles for each locked version:
-  `big_space 0.13.0 git 5f25522 ~/.cargo/git/checkouts/big_space-.../5f25522`. Run it from the
-  repo root; it works in both repos and answers for the repo you run it in.
-- Never glob the registry for a version and never `find /`: the registry holds several versions of
-  most crates. `big_space` is a git checkout, not the registry copy.
-- Without a build (a read-only sandbox), see below; `Cargo.lock` also gives the version and the
-  git rev.
+  `bevy_ecs 0.20.1 registry ~/.cargo/registry/src/index.crates.io-.../bevy_ecs-0.20.1`. Run it from
+  the repo root; it works in both repos and answers for the repo you run it in.
+- Never glob the registry for a version and never `find /`: the registry can hold several versions
+  of a crate.
+- Without a build (a read-only sandbox), see below; `Cargo.lock` also gives the version.
 
 ## Read-only review sandbox (Codex)
 

@@ -1142,7 +1142,7 @@ file, with no game running, use `cargo xtask ename_gltf_info` and `ename_image_i
 
 Limits: Bevy keeps its asset table private, so `asset_list` enumerates the alias index and
 reaches labeled sub-assets only of reflect-registered types (`Image`, `Mesh`,
-`StandardMaterial`, `AnimationClip` in Bevy 0.19.1; not `WorldAsset` or the `Gltf*` types).
+`StandardMaterial`, `AnimationClip` in Bevy 0.20.1; not `WorldAsset` or the `Gltf*` types).
 Assets made in code (`Assets::add`) are not listed. The failure log keeps the last 256 failures.
 Each list takes `limit` (1 to 500, default 50) and reports `truncated`. After editing an asset
 file, wait for the reload's log line before listing: the file watcher runs after
