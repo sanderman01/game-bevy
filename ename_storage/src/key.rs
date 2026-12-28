@@ -243,6 +243,27 @@ impl KeyDir {
         &self.0
     }
 
+    /// The last segment; empty for the root.
+    pub fn name(&self) -> &str {
+        self.0.rsplit('/').next().unwrap_or(&self.0)
+    }
+
+    /// The directory `name` in this one.
+    pub fn dir(&self, name: &str) -> Result<Self, NameError> {
+        if name.is_empty() {
+            return Err(error(
+                "key directory",
+                self.0.clone(),
+                InvalidName::EmptySegment,
+            ));
+        }
+        if self.0.is_empty() {
+            Self::new(name)
+        } else {
+            Self::new(format!("{}/{name}", self.0))
+        }
+    }
+
     /// The key of the file `name` in this directory.
     pub fn file(&self, name: &str) -> Result<Key, NameError> {
         if self.0.is_empty() {
@@ -401,6 +422,13 @@ mod tests {
         assert!(top.dir().is_root());
         assert_eq!(top.ancestors().count(), 0);
         assert_eq!(KeyDir::root().file("top.txt").unwrap(), top);
+        let old = KeyDir::new("saves/old").unwrap();
+        assert_eq!(
+            KeyDir::root().dir("saves").unwrap().dir("old"),
+            Ok(old.clone())
+        );
+        assert_eq!((old.name(), KeyDir::root().name()), ("old", ""));
+        assert!(old.dir("").is_err() && old.dir("Old").is_err());
         assert!(KeyDir::root().file("storage").is_err());
         assert!(Key::from_segments(["saves", "S1"]).is_err());
     }

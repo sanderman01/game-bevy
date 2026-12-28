@@ -70,6 +70,11 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// contents; an absent directory lists empty. Never opens a file.
     fn list(&self, dir: KeyDir) -> BoxedFuture<Result<Vec<FileEntry>, StorageError>>;
 
+    /// The directories directly in `dir`, in order; an absent directory lists empty. One whose
+    /// files were all deleted may be listed too. Never the store's own
+    /// [`crate::RESERVED_SEGMENT`].
+    fn list_directories(&self, dir: KeyDir) -> BoxedFuture<Result<Vec<KeyDir>, StorageError>>;
+
     /// The file's bytes; `None` when it does not exist. [`StorageError::TooLarge`] when it holds
     /// more than `max_bytes`, found without reading past `max_bytes`, also for a file that grows
     /// while it is read.

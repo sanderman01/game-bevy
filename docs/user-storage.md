@@ -39,6 +39,7 @@ Every operation returns a `'static` future: it works on wasm and never blocks a 
 | Call | Does |
 | --- | --- |
 | `list(dir)` | The files directly in `dir`, in order, each with its size; no subdirectories, no contents |
+| `list_directories(dir)` | The directories directly in `dir`, in order; one whose files were all deleted may be listed too |
 | `read(key, max_bytes)` | The file's bytes, `None` when absent, `TooLarge` when larger than `max_bytes` |
 | `read_with(key, f)` | Runs `f` on the open file (`Read + Seek`) and returns what it returns, or `None` when absent |
 | `begin()` | A `Transaction`: `write(key, bytes)`, `delete(key)`, then `commit` |
@@ -46,8 +47,8 @@ Every operation returns a `'static` future: it works on wasm and never blocks a 
 | `status()` | `Syncing`, `Synced`, `Offline`, `Conflict`, `Volatile` or `Unavailable` |
 | `idle()` | Resolves once every commit called before it has finished |
 
-`list` is also the existence check, and the caller filters by extension. `list` of the root
-lists the files there, never the store's own.
+`list` is also the existence check, and the caller filters by extension. Both listings of the root
+leave out the store's own files and directory.
 
 `read` never reads past `max_bytes`: it reads through a cap of one byte more, so a file that grows
 after its size was checked is caught too. Each caller names its own cap.
@@ -118,7 +119,9 @@ Directories are never removed.
 
 A listing skips names starting with `.` (`.DS_Store`) silently, and warns once per file about any
 other name that is not a valid key (`Desktop.ini`, `Save 1.zip`), which it skips too.
-Subdirectories are not listed, and a listing never opens a file.
+`list` gives the files directly in a directory and `list_directories` the directories directly in
+it, never `storage/`; neither opens a file. A directory whose files were all deleted is still
+listed.
 
 Replacing a file is a rename, so the new file does not keep the old one's Unix mode, owner or
 extended attributes.

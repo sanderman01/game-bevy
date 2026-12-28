@@ -243,6 +243,36 @@ fn listing_skips_dotfiles_silently_and_warns_once_about_other_names() {
 }
 
 #[test]
+fn directories_made_by_others_are_listed_when_their_names_are_valid() {
+    let root = tempfile::tempdir().unwrap();
+    let backend = FsStorage::open(root.path());
+    let storage = UserStorage::new(backend.clone());
+    block_on(storage.ready()).unwrap();
+    let saves = root.path().join("saves");
+    for name in ["copied", "storage", "Old Saves", ".trash"] {
+        fs::create_dir_all(saves.join(name)).unwrap();
+    }
+
+    let saves = KeyDir::new("saves").unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            block_on(storage.list_directories(&saves)).unwrap(),
+            [
+                KeyDir::new("saves/copied").unwrap(),
+                KeyDir::new("saves/storage").unwrap()
+            ]
+        );
+    }
+    assert_eq!(
+        block_on(storage.list_directories(&KeyDir::root())).unwrap(),
+        [saves],
+        "not the store's own"
+    );
+    let warned = backend.handle.shared.warned.lock().unwrap().len();
+    assert_eq!(warned, 1, "once, for the invalid name");
+}
+
+#[test]
 fn a_dropped_commit_future_still_commits_before_the_store_closes() {
     let root = tempfile::tempdir().unwrap();
     {

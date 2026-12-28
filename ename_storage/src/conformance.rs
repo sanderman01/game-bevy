@@ -79,6 +79,10 @@ pub const CHECKS: &[Check] = &[
         run: listing,
     },
     Check {
+        name: "directory listing",
+        run: directory_listing,
+    },
+    Check {
         name: "reads are bounded",
         run: bounded_reads,
     },
@@ -373,6 +377,40 @@ fn listing(harness: &mut dyn Harness) {
     assert!(
         listed(&storage, "top").is_empty(),
         "a file is not a directory"
+    );
+}
+
+fn directory_listing(harness: &mut dyn Harness) {
+    let storage = open_ready(harness);
+    commit(&storage, |txn| {
+        txn.write(&key("saves/b/1.zip"), Vec::new())
+            .write(&key("saves/a/1.zip"), Vec::new())
+            .write(&key("saves/a/deep/1.zip"), Vec::new())
+            .write(&key("saves/top.zip"), Vec::new())
+            .write(&key("savesx/other/1"), Vec::new());
+    });
+    let directories = |name: &str| -> Vec<String> {
+        block_on(storage.list_directories(&dir(name)))
+            .expect("list directories")
+            .into_iter()
+            .map(|dir| dir.to_string())
+            .collect()
+    };
+    assert_eq!(
+        directories("saves"),
+        ["saves/a", "saves/b"],
+        "the directories directly in it, ordered, no files"
+    );
+    assert_eq!(directories("saves/a"), ["saves/a/deep"]);
+    assert_eq!(
+        directories(""),
+        ["saves", "savesx"],
+        "never the store's own directory"
+    );
+    assert!(directories("saves/b").is_empty(), "files alone");
+    assert!(directories("nothing").is_empty(), "an absent directory");
+    assert!(
+        block_on(storage.list_directories(&dir("saves/top"))).is_ok_and(|found| found.is_empty())
     );
 }
 

@@ -50,6 +50,12 @@ impl UserStorage {
         self.0.list(dir.clone())
     }
 
+    /// The directories directly in `dir`, in order. One whose files were all deleted may be
+    /// listed too: [`UserStorage::list`] says what it holds.
+    pub fn list_directories(&self, dir: &KeyDir) -> BoxedFuture<Result<Vec<KeyDir>, StorageError>> {
+        self.0.list_directories(dir.clone())
+    }
+
     /// The whole file; `None` when it does not exist, [`StorageError::TooLarge`] when it holds
     /// more than `max_bytes`.
     pub fn read(

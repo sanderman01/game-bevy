@@ -7,8 +7,8 @@ mod journal;
 mod tests;
 
 use crate::{
-    BoxedFuture, Changes, FaultPoint, FaultSwitch, FileEntry, Key, KeyDir, ReadFn, StorageBackend,
-    StorageError, SyncStatus,
+    BoxedFuture, Changes, FaultPoint, FaultSwitch, FileEntry, Key, KeyDir, RESERVED_SEGMENT,
+    ReadFn, StorageBackend, StorageError, SyncStatus,
 };
 use async_lock::{RwLock, RwLockReadGuard, RwLockWriteGuardArc};
 use journal::{Layout, Opened};
@@ -284,17 +284,55 @@ impl Shared {
 
     fn list(&self, dir: &KeyDir) -> Result<Vec<FileEntry>, StorageError> {
         let _store = self.open_for_reading()?;
+        let mut listing = Vec::new();
+        for (path, meta) in self.entries(dir)? {
+            if !meta.is_file() {
+                continue;
+            }
+            let Some(key) = file_name(&path).and_then(|name| dir.file(name).ok()) else {
+                self.warn_once(&path);
+                continue;
+            };
+            listing.push(FileEntry {
+                key,
+                size: meta.len(),
+            });
+        }
+        listing.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(listing)
+    }
+
+    fn list_directories(&self, dir: &KeyDir) -> Result<Vec<KeyDir>, StorageError> {
+        let _store = self.open_for_reading()?;
+        let mut listing = Vec::new();
+        for (path, meta) in self.entries(dir)? {
+            let name = file_name(&path);
+            if !meta.is_dir() || (dir.is_root() && name == Some(RESERVED_SEGMENT)) {
+                continue;
+            }
+            let Some(child) = name.and_then(|name| dir.dir(name).ok()) else {
+                self.warn_once(&path);
+                continue;
+            };
+            listing.push(child);
+        }
+        listing.sort();
+        Ok(listing)
+    }
+
+    /// What lies directly in `dir`, links followed, but for names that start with a `.`; nothing
+    /// for an absent directory.
+    fn entries(&self, dir: &KeyDir) -> Result<Vec<(PathBuf, fs::Metadata)>, StorageError> {
         let path = self.layout.dir(dir);
         let entries = match fs::read_dir(&path) {
             Ok(entries) => entries,
             Err(error) if io::is_absent(&error) => return Ok(Vec::new()),
             Err(error) => return Err(io::err("list", &path)(error)),
         };
-        let mut listing = Vec::new();
+        let mut found = Vec::new();
         for entry in entries {
             let entry = entry.map_err(io::err("list", &path))?;
-            let name = entry.file_name();
-            if name.as_encoded_bytes().starts_with(b".") {
+            if entry.file_name().as_encoded_bytes().starts_with(b".") {
                 continue;
             }
             let kind = entry.file_type().map_err(io::err("list", &entry.path()))?;
@@ -307,20 +345,9 @@ impl Shared {
             let Ok(meta) = meta else {
                 continue;
             };
-            if !meta.is_file() {
-                continue;
-            }
-            let Some(key) = name.to_str().and_then(|name| dir.file(name).ok()) else {
-                self.warn_once(&entry.path());
-                continue;
-            };
-            listing.push(FileEntry {
-                key,
-                size: meta.len(),
-            });
+            found.push((entry.path(), meta));
         }
-        listing.sort_by(|a, b| a.key.cmp(&b.key));
-        Ok(listing)
+        Ok(found)
     }
 
     fn read(&self, key: &Key, max_bytes: u64) -> Result<Option<Vec<u8>>, StorageError> {
@@ -444,6 +471,11 @@ fn stopped() -> StorageError {
     StorageError::Unavailable("the storage thread has stopped".into())
 }
 
+/// The last part of `path`, when it is UTF-8.
+fn file_name(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()
+}
+
 impl StorageBackend for FsStorage {
     fn status(&self) -> SyncStatus {
         *self
@@ -464,6 +496,11 @@ impl StorageBackend for FsStorage {
     fn list(&self, dir: KeyDir) -> BoxedFuture<Result<Vec<FileEntry>, StorageError>> {
         let shared = self.handle.shared.clone();
         Box::pin(blocking::unblock(move || shared.list(&dir)))
+    }
+
+    fn list_directories(&self, dir: KeyDir) -> BoxedFuture<Result<Vec<KeyDir>, StorageError>> {
+        let shared = self.handle.shared.clone();
+        Box::pin(blocking::unblock(move || shared.list_directories(&dir)))
     }
 
     fn read(&self, key: Key, max_bytes: u64) -> BoxedFuture<Result<Option<Vec<u8>>, StorageError>> {

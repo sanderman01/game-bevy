@@ -140,6 +140,21 @@ impl StorageBackend for MemoryStorage {
         Box::pin(future::ready(Ok::<_, StorageError>(listing)))
     }
 
+    fn list_directories(&self, dir: KeyDir) -> BoxedFuture<Result<Vec<KeyDir>, StorageError>> {
+        let store = self
+            .inner
+            .store
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let listing: Vec<KeyDir> = store
+            .dirs
+            .iter()
+            .filter(|path| path.rsplit_once('/').map_or("", |(parent, _)| parent) == dir.as_str())
+            .filter_map(|path| KeyDir::new(path.as_str()).ok())
+            .collect();
+        Box::pin(future::ready(Ok::<_, StorageError>(listing)))
+    }
+
     fn read(&self, key: Key, max_bytes: u64) -> BoxedFuture<Result<Option<Vec<u8>>, StorageError>> {
         let result = match self.file(&key) {
             Some(bytes) if bytes.len() as u64 > max_bytes => Err(StorageError::TooLarge {
