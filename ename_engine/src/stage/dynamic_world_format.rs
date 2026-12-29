@@ -2,9 +2,36 @@
 //! (`bevy::world_serialization` in this Bevy version -- the crate was renamed to free
 //! `bevy_scene` for BSN, see `scratch/scenes-spec.md`).
 
-use bevy::{log::warn, prelude::*, world_serialization::DynamicWorldBuilder};
+use std::any::TypeId;
+
+use bevy::{
+    log::warn,
+    prelude::*,
+    world_serialization::{DynamicWorldBuilder, WorldFilter},
+};
 
 use super::{SourcePath, StageFormat, StageFormatError};
+
+/// Components games and add-on crates keep out of saved stages, on top of the ones
+/// [`DynamicWorldFormat`] always leaves out. Filled by
+/// [`DenyStageComponentAppExt::deny_stage_component`].
+#[derive(Resource, Debug, Default)]
+pub struct StageDeniedComponents(Vec<TypeId>);
+
+pub trait DenyStageComponentAppExt {
+    /// Keeps `T` out of saved stages: for runtime state that would be wrong in another session.
+    fn deny_stage_component<T: Component>(&mut self) -> &mut Self;
+}
+
+impl DenyStageComponentAppExt for App {
+    fn deny_stage_component<T: Component>(&mut self) -> &mut Self {
+        self.world_mut()
+            .get_resource_or_init::<StageDeniedComponents>()
+            .0
+            .push(TypeId::of::<T>());
+        self
+    }
+}
 
 /// The one stage format this project ships today: Bevy's classic reflection-based scene
 /// serializer, `.scn`/`.scn.ron`.
@@ -34,35 +61,36 @@ impl StageFormat for DynamicWorldFormat {
 
     fn serialize(&self, world: &World, entities: &[Entity]) -> Result<Vec<u8>, StageFormatError> {
         let type_registry = world.resource::<AppTypeRegistry>().read();
-        let dynamic_world = DynamicWorldBuilder::from_world(world, &type_registry)
+        let mut filter = WorldFilter::default()
             // `VisibilityClass` made the real stage save fail: its `TypeId`s cannot serialize,
             // and Bevy's visibility system recomputes it on load, so excluding it loses no data.
-            .deny_component::<bevy::camera::visibility::VisibilityClass>()
+            .deny::<bevy::camera::visibility::VisibilityClass>()
             // Bevy marks these defaulted camera settings opaque; defaults are restored on load.
-            .deny_component::<bevy::camera::CameraMainTextureUsages>()
-            .deny_component::<bevy::camera::Exposure>()
+            .deny::<bevy::camera::CameraMainTextureUsages>()
+            .deny::<bevy::camera::Exposure>()
             // Camera requirements recreate this runtime-interned render graph selection on load.
-            .deny_component::<bevy::render::camera::CameraRenderGraph>()
-            // Which surface a camera renders into is runtime policy, like `FloatingOrigin`
-            // below: a shipping binary puts it on the window, the editor puts it in an offscreen
-            // image so the Game View tab can paint it. Saving whichever the running binary
-            // happened to pick would write the editor's own image handle -- an `Assets::add`
-            // handle with no asset path -- into the stage. Camera's required-component default
-            // restores `Window(Primary)` on load, which is what every stage means by it.
-            .deny_component::<bevy::camera::RenderTarget>()
+            .deny::<bevy::render::camera::CameraRenderGraph>()
+            // Which surface a camera renders into is runtime policy: a shipping binary puts it on
+            // the window, the editor puts it in an offscreen image so the Game View tab can paint
+            // it. Saving whichever the running binary happened to pick would write the editor's
+            // own image handle -- an `Assets::add` handle with no asset path -- into the stage.
+            // Camera's required-component default restores `Window(Primary)` on load, which is
+            // what every stage means by it.
+            .deny::<bevy::camera::RenderTarget>()
             // `Children` is derived from `ChildOf`. Serializing it verbatim writes entity ids that
-            // may not be in `entities` (e.g. a non-StageMember entity, like the editor's
-            // GridFollowCamera, temporarily parented under a stage's Grid) with no corresponding
+            // may not be in `entities` (e.g. a non-StageMember entity, like the editor's camera,
+            // temporarily parented under a stage's root) with no corresponding
             // entry in the file's own entity map -- a dangling reference that resolves to a
             // phantom entity on load. Denying it loses no information, but Bevy's loader skips
             // relationship hooks, so `relink_loaded_children` rebuilds it after every load.
-            .deny_component::<Children>()
-            // Which entity *holds* the origin is runtime policy, decided per binary by
-            // `elect_floating_origins` -- a stage carrying one would arrive as a second origin in
-            // any binary that elects its own, which clears `BigSpace::floating_origin` outright
-            // and stops propagation. `FloatingOriginCandidate` is deliberately not denied: which
-            // entities are *eligible* is content. See `docs/design/floating-origin.md`.
-            .deny_component::<big_space::prelude::FloatingOrigin>()
+            .deny::<Children>();
+        if let Some(StageDeniedComponents(denied)) = world.get_resource() {
+            for &type_id in denied {
+                filter = filter.deny_by_id(type_id);
+            }
+        }
+        let dynamic_world = DynamicWorldBuilder::from_world(world, &type_registry)
+            .with_component_filter(filter)
             .extract_entities(entities.iter().copied())
             .build();
         let bytes = dynamic_world.serialize(&type_registry)?.into_bytes();

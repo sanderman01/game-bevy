@@ -17,7 +17,9 @@ mod workflow;
 mod world;
 
 pub use commands::{SaveStageError, write_stage_file};
-pub use dynamic_world_format::DynamicWorldFormat;
+pub use dynamic_world_format::{
+    DenyStageComponentAppExt, DynamicWorldFormat, StageDeniedComponents,
+};
 pub use format::{StageAppExt, StageFormat, StageFormatError, StageFormats};
 pub use identity::{AssetRoot, SourcePath, StageId, StageLoading, StageMember, StageSource};
 pub(crate) use loading::ContentState;
