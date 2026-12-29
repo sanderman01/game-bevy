@@ -1,0 +1,57 @@
+ename_editor_big_space/src/lib.rs
+  s_cb10b4789c7640::t_83e7b425cfead9 1-34
+ename_engine/tests/stage_round_trip.rs
+  s_cb10b4789c7640::t_5d0be50c31bc38 154,159
+example_game_editor_bin/src/main.rs
+  s_cb10b4789c7640::t_83e7b425cfead9 27
+ename_editor_big_space/tests/camera.rs
+  s_cb10b4789c7640::t_da493e557c348c 1-230
+scripts/check-layers.sh
+  s_cb10b4789c7640::t_83e7b425cfead9 48-50,71
+example_game_editor_bin/Cargo.toml
+  s_cb10b4789c7640::t_83e7b425cfead9 14,20
+ename_editor/src/camera/stage_open_tests.rs
+  s_cb10b4789c7640::t_da493e557c348c 1-2,4,9,13,15,21-23,36-37,43,46,51-61,64,69,71,73,76-80,82-83,87,92,95-100,103,105-106,108-111
+ename_editor/src/camera_commands/tests.rs
+  s_cb10b4789c7640::t_da493e557c348c 222,225-227
+  s_cb10b4789c7640::t_83e7b425cfead9 7,35-36,52
+ename_editor/src/camera.rs
+  s_cb10b4789c7640::t_83e7b425cfead9 187-190,905,907,939-940,960-961,981-982,1013-1014,1123,1149,1590,1601-1604,1606-1607,1612-1632,1637-1638
+Cargo.toml
+  s_cb10b4789c7640::t_83e7b425cfead9 75
+ename_editor_big_space/Cargo.toml
+  s_cb10b4789c7640::t_83e7b425cfead9 1-24
+ename_editor_big_space/tests/common/mod.rs
+  s_cb10b4789c7640::t_da493e557c348c 1-17,19-42
+  s_cb10b4789c7640::t_2e739b989c4d4d 18
+ename_editor_big_space/tests/stage_open.rs
+  s_cb10b4789c7640::t_2e739b989c4d4d 26,42,244-252,258
+  s_cb10b4789c7640::t_da493e557c348c 1-25,27-41,43-243,253-257,259-660
+ename_engine/src/stage/commands.rs
+  s_cb10b4789c7640::t_5d0be50c31bc38 150,210
+ename_editor/src/camera_commands.rs
+  s_cb10b4789c7640::t_83e7b425cfead9 64-66
+ename_editor_big_space/src/camera.rs
+  s_cb10b4789c7640::t_83e7b425cfead9 1-8,10-135
+  s_cb10b4789c7640::t_da493e557c348c 9
+ename_editor/src/lib.rs
+  s_cb10b4789c7640::t_83e7b425cfead9 60-61
+Cargo.lock
+  s_cb10b4789c7640::t_a7aea27bbacf6a 3230-3241,3504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9b86dc862646e36e26d79d0b53ea9e15d06f9809",
+  "prompts": {},
+  "sessions": {
+    "s_cb10b4789c7640": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c00bcfc6-da40-48e7-a385-6e774c451d2c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
