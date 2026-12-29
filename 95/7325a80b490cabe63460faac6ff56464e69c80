@@ -1,0 +1,46 @@
+docs/design/spatial-backend.md
+  s_cb10b4789c7640::t_d565aafa062673 1-100
+docs/design/crate-layout.md
+  s_cb10b4789c7640::t_24a9b62fe926ad 10-13,125-127
+  s_cb10b4789c7640::t_837149f6dafead 25-27,30,32,34-35,154-158,160-164,169-172,175-176
+  s_cb10b4789c7640::t_31f1c76672ff6a 177-178
+ename_mcp/src/server.rs
+  s_cb10b4789c7640::t_837149f6dafead 306,395-396,399-400,599-600,619-620,899-900
+docs/design/floating-origin.md
+  s_cb10b4789c7640::t_24a9b62fe926ad 21-22,55-56,115-117,120-122,152-164
+  s_cb10b4789c7640::t_837149f6dafead 3-4,20,24,27,35,77-79
+ename_remote/src/components.rs
+  s_cb10b4789c7640::t_2e43a9f7fa1492 482
+docs/design.md
+  s_cb10b4789c7640::t_d565aafa062673 32-35,46-51,68-73,151-152,166-167
+  s_cb10b4789c7640::t_24a9b62fe926ad 52-55
+docs/design/waiting.md
+  s_cb10b4789c7640::t_837149f6dafead 47-50,53-54
+docs/agent-tools.md
+  s_cb10b4789c7640::t_24a9b62fe926ad 307-312,318-326,464-470
+  s_cb10b4789c7640::t_837149f6dafead 217,1157,1163
+README.md
+  s_cb10b4789c7640::t_d565aafa062673 18-19,54,56-57
+ename_remote/src/entities.rs
+  s_cb10b4789c7640::t_2e43a9f7fa1492 94
+docs/design/agent-tooling.md
+  s_cb10b4789c7640::t_837149f6dafead 47
+  s_cb10b4789c7640::t_8098805ebc3537 45-46
+  s_cb10b4789c7640::t_ed8817fa45c17e 48-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "957325a80b490cabe63460faac6ff56464e69c80",
+  "prompts": {},
+  "sessions": {
+    "s_cb10b4789c7640": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c00bcfc6-da40-48e7-a385-6e774c451d2c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
