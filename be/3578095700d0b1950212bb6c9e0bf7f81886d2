@@ -1,0 +1,24 @@
+ename_engine/tests/stage_workflow.rs
+  s_cb10b4789c7640::t_fdc4e0031261b2 115-148
+ename_engine/src/stage/workflow.rs
+  s_cb10b4789c7640::t_0ebb5c2c263322 22
+  s_cb10b4789c7640::t_26af1978d2520b 11
+ename_engine/src/stage/commands.rs
+  s_cb10b4789c7640::t_0ebb5c2c263322 299-309,354
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "be3578095700d0b1950212bb6c9e0bf7f81886d2",
+  "prompts": {},
+  "sessions": {
+    "s_cb10b4789c7640": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c00bcfc6-da40-48e7-a385-6e774c451d2c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
