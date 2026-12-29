@@ -25,6 +25,7 @@ use bevy::{
 use ename_engine::{
     big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid},
     camera::MainCamera,
+    spatial,
     stage::{
         AssetRoot, DynamicWorldFormat, StageFormat, StagePlugin, WorldUnloading, new_stage,
         open_stage, open_stage_additive, unload_world,
@@ -176,9 +177,9 @@ fn open(app: &mut App, name: &str, open: fn(&mut World, &str) -> Entity) -> Enti
 fn pose(app: &mut App) -> (Option<Entity>, DVec3, DQuat) {
     let camera = camera(app);
     let world = app.world();
-    match grid::absolute_pose(world, camera) {
+    match spatial::pose(world, camera) {
         Ok((position, rotation)) => (
-            Some(grid::absolute_position(world, camera).unwrap().grid),
+            spatial::position(world, camera).unwrap().frame,
             position,
             rotation,
         ),

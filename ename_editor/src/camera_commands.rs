@@ -32,7 +32,6 @@ use bevy::{
     prelude::*,
 };
 use ename_engine::{
-    big_space::grid::{self, PositionError},
     camera::{
         CameraDriver, Tracking, VirtualCamera,
         ground::{
@@ -45,6 +44,7 @@ use ename_engine::{
     command::{
         Call, CommandAppExt, CommandError, CommandSpec, EntityTarget, JobHandle, Jobs, OnCancel,
     },
+    spatial::{self, PositionError},
     wait::{SettleGate, SettleParams, SettleTimedOut, Settled, WaitSystems},
 };
 use schemars::JsonSchema;
@@ -950,9 +950,9 @@ fn reset_motion(world: &mut World, choice: CameraChoice, camera: Entity, focus: 
 /// Absolute pose, or the plain `Transform` of a camera with no grid (an editor before any stage
 /// has loaded).
 pub(crate) fn read_pose(world: &World, camera: Entity) -> Option<(DVec3, DQuat)> {
-    match grid::absolute_pose(world, camera) {
+    match spatial::pose(world, camera) {
         Ok(pose) => Some(pose),
-        Err(PositionError::NotOnGrid(_)) if world.get::<ChildOf>(camera).is_none() => world
+        Err(PositionError::NoFrame(_)) if world.get::<ChildOf>(camera).is_none() => world
             .get::<Transform>(camera)
             .map(|t| (t.translation.as_dvec3(), t.rotation.as_dquat())),
         Err(_) => None,
@@ -965,9 +965,9 @@ pub(crate) fn write_pose(
     position: DVec3,
     rotation: DQuat,
 ) -> Result<(), CommandError> {
-    match grid::set_absolute_pose(world, camera, position, rotation) {
+    match spatial::set_pose(world, camera, position, rotation) {
         Ok(_) => Ok(()),
-        Err(PositionError::NotOnGrid(_)) if world.get::<ChildOf>(camera).is_none() => {
+        Err(PositionError::NoFrame(_)) if world.get::<ChildOf>(camera).is_none() => {
             if let Some(mut transform) = world.get_mut::<Transform>(camera) {
                 transform.translation = position.as_vec3();
                 transform.rotation = rotation.as_quat();
@@ -979,14 +979,17 @@ pub(crate) fn write_pose(
 }
 
 fn entity_position(world: &World, entity: Entity) -> Result<DVec3, CommandError> {
-    match grid::absolute_position(world, entity) {
+    match spatial::position(world, entity) {
         Ok(found) => Ok(found.position),
-        Err(PositionError::NotOnGrid(_)) if world.get::<ChildOf>(entity).is_none() => world
+        Err(PositionError::NoFrame(_)) if world.get::<ChildOf>(entity).is_none() => world
             .get::<Transform>(entity)
             .map(|t| t.translation.as_dvec3())
             .ok_or_else(|| {
                 CommandError::failed("not_on_grid", format!("entity {entity} has no position"))
             }),
+        Err(err @ PositionError::NoTransform(_)) => {
+            Err(CommandError::failed("no_transform", err.to_string()))
+        }
         Err(err) => Err(CommandError::failed("entity_not_found", err.to_string())),
     }
 }

@@ -1,13 +1,13 @@
-//! Absolute world position, over the floating origin.
+//! Absolute world position, however the game stores it.
 //!
-//! The arithmetic is `ename_engine::big_space::grid`'s; this module only speaks BRP.
+//! The arithmetic is `ename_engine::spatial`'s; this module only speaks BRP.
 
 use bevy::{
     math::DVec3,
     prelude::*,
     remote::{BrpError, BrpResult, builtin_methods::parse_some, error_codes},
 };
-use ename_engine::big_space::grid::{self, PositionError};
+use ename_engine::spatial::{self, PositionError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -23,7 +23,7 @@ pub(crate) struct GetParams {
 #[derive(Deserialize)]
 pub(crate) struct SetParams {
     entity: Entity,
-    /// Metres, absolute, in the root grid's frame.
+    /// Metres, absolute.
     position: [f64; 3],
 }
 
@@ -37,25 +37,26 @@ pub(crate) struct PositionResponse {
 pub(crate) struct GetResponse {
     entity: Entity,
     position: [f64; 3],
-    /// The entity holding the `Grid` the position is expressed in. Naming it is what lets a
-    /// caller tell which frame a `Transform` and a `CellCoord` belong to.
-    grid: Entity,
+    /// The entity holding the grid the position is expressed in. Naming it is what lets a
+    /// caller tell which frame a `Transform` and a `CellCoord` belong to. Absent in a game
+    /// without grids.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid: Option<Entity>,
 }
 
 pub(crate) fn get(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let GetParams { entity } = parse_some(params)?;
-    let found = grid::absolute_position(world, entity).map_err(brp_error)?;
+    let found = spatial::position(world, entity).map_err(brp_error)?;
     crate::to_value(GetResponse {
         entity,
         position: found.position.to_array(),
-        grid: found.grid,
+        grid: found.frame,
     })
 }
 
 pub(crate) fn set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let SetParams { entity, position } = parse_some(params)?;
-    let placed =
-        grid::set_absolute_position(world, entity, DVec3::from(position)).map_err(brp_error)?;
+    let placed = spatial::set_position(world, entity, DVec3::from(position)).map_err(brp_error)?;
     crate::to_value(PositionResponse {
         entity,
         position: placed.position.to_array(),
@@ -65,7 +66,7 @@ pub(crate) fn set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
 fn brp_error(err: PositionError) -> BrpError {
     match err {
         PositionError::NoEntity(entity) => BrpError::entity_not_found(entity),
-        PositionError::NotOnGrid(_) => BrpError {
+        PositionError::NoTransform(_) | PositionError::NoFrame(_) => BrpError {
             code: error_codes::INTERNAL_ERROR,
             message: err.to_string(),
             data: None,

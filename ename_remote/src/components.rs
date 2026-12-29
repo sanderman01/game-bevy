@@ -17,8 +17,8 @@ use bevy::{
     },
 };
 use ename_engine::{
-    big_space::grid::{is_position_half, root_grid, set_absolute_position},
     command::{CommandError, EntityTarget, ResolvedType, TypeSet, resolve_type},
+    spatial,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -498,10 +498,8 @@ pub(crate) fn spawn(In(raw): In<Option<Value>>, world: &mut World) -> BrpResult 
     let built = build(world, None, &components, strict, &mut coerced)?;
     let parent = match (&parent, position) {
         (Some(selector), _) => Some(target(selector, world)?),
-        (None, Some(_)) => Some(
-            root_grid(world)
-                .map_err(|message| brp_error(CommandError::failed("no_grid", message), world))?,
-        ),
+        (None, Some(_)) => spatial::placement_root(world)
+            .map_err(|message| brp_error(CommandError::failed("no_grid", message), world))?,
         (None, None) => None,
     };
     let entity = world.spawn(Name::new(name.clone())).id();
@@ -511,7 +509,7 @@ pub(crate) fn spawn(In(raw): In<Option<Value>>, world: &mut World) -> BrpResult 
     }
     let placed = match position {
         Some(position) => Some(
-            set_absolute_position(world, entity, position.into())
+            spatial::set_position(world, entity, position.into())
                 .map_err(|err| failed("not_on_grid", err.to_string(), world))?
                 .position
                 .to_array(),
@@ -664,7 +662,7 @@ pub(crate) fn mutate(In(raw): In<Option<Value>>, world: &mut World) -> BrpResult
         world,
     )?;
     if let Some(type_id) = resolved.type_id
-        && is_position_half(type_id, &path)
+        && spatial::is_position_half(world, type_id, &path)
     {
         return Err(brp_error(
             CommandError::invalid(

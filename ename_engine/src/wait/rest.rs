@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use super::until::Check;
 use crate::{
-    big_space::grid::absolute_position,
     command::{CommandError, EntityTarget},
+    spatial,
 };
 
 const DEFAULT_SPEED_BELOW: f64 = 0.05;
@@ -138,7 +138,7 @@ impl AtRest {
         let since = *self.still_since.get_or_insert(virtual_now);
         let met = (sleeping || virtual_now - since >= self.hold_seconds).then(|| {
             let mut met = state.clone();
-            met["position"] = absolute_position(world, entity)
+            met["position"] = spatial::position(world, entity)
                 .map_or(Value::Null, |found| json!(found.position.to_array()));
             met
         });

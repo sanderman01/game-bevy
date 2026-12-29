@@ -17,11 +17,8 @@ use serde_json::{Value, json};
 
 use super::until::Check;
 use crate::{
-    big_space::{
-        CellCoord,
-        grid::{PositionError, absolute_position, is_position_half},
-    },
     command::{CommandError, EntityTarget, TypeSet, resolve_type},
+    spatial::{self, PositionError},
 };
 
 /// Reads a field that is present, `null` included, as `Some`; `#[serde(default)]` leaves a
@@ -209,13 +206,15 @@ impl Predicate {
         // The whole value includes the translation; presence and change do not compare it.
         let whole_without_value =
             path.is_none() && matches!(op, Op::Exists | Op::Absent | Op::Changed);
-        let is_cell = type_id == TypeId::of::<CellCoord>();
-        if is_cell || (!whole_without_value && is_position_half(type_id, path.unwrap_or_default()))
+        let watches_transform = whole_without_value && type_id == TypeId::of::<Transform>();
+        if !watches_transform && spatial::is_position_half(world, type_id, path.unwrap_or_default())
         {
             return Err(CommandError::invalid(
                 "invalid_params",
-                "under big_space a `Transform.translation` or `CellCoord` alone is not a world \
-                 position",
+                format!(
+                    "`{type_path}` alone is not a world position here: it is relative to a grid \
+                     and a moving origin"
+                ),
             )
             .with_hint("Use the `position` condition, which compares absolute metres."));
         }
@@ -430,13 +429,13 @@ impl PositionCheck {
             value: condition.value,
         };
         let entity = check.target.resolve(world)?;
-        absolute_position(world, entity).map_err(position_error)?;
+        spatial::position(world, entity).map_err(position_error)?;
         Ok(check)
     }
 
     pub(super) fn check(&mut self, world: &mut World) -> Result<Check, CommandError> {
         let entity = self.target.resolve(world).map_err(entity_gone)?;
-        let position = absolute_position(world, entity)
+        let position = spatial::position(world, entity)
             .map_err(position_error)?
             .position;
         let along = match self.axis {
@@ -506,7 +505,8 @@ fn entity_gone(err: CommandError) -> CommandError {
 fn position_error(err: PositionError) -> CommandError {
     match err {
         PositionError::NoEntity(_) => CommandError::failed("entity_gone", err.to_string()),
-        PositionError::NotOnGrid(_) => CommandError::failed("not_on_grid", err.to_string()),
+        PositionError::NoTransform(_) => CommandError::failed("no_transform", err.to_string()),
+        PositionError::NoFrame(_) => CommandError::failed("not_on_grid", err.to_string()),
     }
 }
 
@@ -516,7 +516,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::big_space::{CellCoord, Grid};
+    use crate::big_space::{CellCoord, Grid, grid::GRID_BACKEND};
     use crate::{
         command::{
             Caller, CommandPlugin, CommandScope, CommandWorldExt, JobId, JobStatus, Jobs, Reply,
@@ -701,6 +701,7 @@ mod tests {
             "invalid_params",
             "a missing value"
         );
+        app.insert_resource(GRID_BACKEND);
         let transform = |path: &str, op: &str| {
             json!({ "component": {
                 "name": "Crate", "component": "bevy_transform::components::transform::Transform",
@@ -787,8 +788,34 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_world_compares_plain_transforms() {
+        let mut app = app();
+        app.world_mut()
+            .spawn((Name::new("Body"), Transform::from_xyz(0.0, 5.0, 0.0)));
+        assert!(holds(
+            &mut app,
+            json!({ "position": { "name": "Body", "axis": "y", "op": "gt", "value": 4.0 } })
+        ));
+        // Without grids the translation is the position, so a component condition may read it.
+        assert!(holds(
+            &mut app,
+            json!({ "component": {
+                "name": "Body", "component": "Transform", "path": "translation.y", "op": "lt",
+                "value": 6.0
+            } })
+        ));
+        let err = call(
+            &mut app,
+            json!({ "position": { "name": "Crate", "axis": "y", "op": "lt", "value": 1.0 } }),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, "no_transform");
+    }
+
+    #[test]
     fn a_position_condition_compares_absolute_metres() {
         let mut app = app();
+        app.insert_resource(GRID_BACKEND);
         let grid = app.world_mut().spawn(Grid::new(100.0, 0.0)).id();
         let body = app
             .world_mut()

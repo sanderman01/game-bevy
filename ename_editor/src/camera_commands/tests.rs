@@ -264,9 +264,7 @@ fn placing_after_the_stage_is_reopened_moves_a_live_pivot() {
         json!({ "position": [20.0, 10.0, 10.0], "look_at": [20.0, 0.0, 0.0] }),
     );
     let (focus, distance) = orbit_focus(app.world(), camera).unwrap();
-    let focus_position = grid::absolute_position(app.world(), focus)
-        .unwrap()
-        .position;
+    let focus_position = spatial::position(app.world(), focus).unwrap().position;
     assert!((focus_position - DVec3::new(20.0, 0.0, 0.0)).length() < 1e-3);
     assert!((distance - 200f32.sqrt()).abs() < 1e-3, "{distance}");
 }

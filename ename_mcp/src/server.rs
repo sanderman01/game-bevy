@@ -633,7 +633,8 @@ impl GameServer {
         #[derive(Deserialize)]
         struct Position {
             position: [f64; 3],
-            grid: u64,
+            #[serde(default)]
+            grid: Option<u64>,
         }
         // An entity under no grid has no world position, which is an answer and not a failure:
         // its Transform still exists and is still what the caller came to see.
@@ -642,6 +643,11 @@ impl GameServer {
             .call::<Position>("game.position.get", json!({ "entity": values.entity }))
             .await
             .ok();
+        let grid = placed.as_ref().and_then(|p| p.grid);
+        if placed.is_some() && grid.is_none() {
+            // A game without grids does not know the type, which says nothing about this entity.
+            values.unreadable.remove(CELL_COORD);
+        }
 
         self.tag(EntityPosition {
             identity: ResolvedEntity {
@@ -649,7 +655,7 @@ impl GameServer {
                 name: values.name,
             },
             position: placed.as_ref().map(|p| p.position),
-            grid: placed.map(|p| p.grid),
+            grid,
             cell: values.components.remove(CELL_COORD),
             transform: values.components.remove(TRANSFORM),
             global_transform: values.components.remove(GLOBAL_TRANSFORM),

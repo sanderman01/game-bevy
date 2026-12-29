@@ -1,11 +1,27 @@
-//! Helper functions for working with big_space grids.
+//! Helper functions for working with big_space grids, and the grid [`SpatialBackend`].
+
+use std::any::TypeId;
 
 use bevy::{
     math::{Affine3A, DQuat, DVec3},
     prelude::*,
 };
 
-use super::{CellCoord, Grid};
+use super::{CellCoord, Grid, camera::root_frame_pose};
+use crate::spatial::{FramePosition, PositionError, SpatialBackend, set_parent, write_translation};
+
+/// Positions as a `CellCoord` plus a `Transform` under a `Grid`. A position's frame is the entity
+/// holding the nearest grid at or above it.
+pub const GRID_BACKEND: SpatialBackend = SpatialBackend {
+    position: absolute_position,
+    set_position: set_absolute_position,
+    pose: absolute_pose,
+    set_pose: set_absolute_pose,
+    root_frame_pose,
+    placement_root,
+    place_in_frame,
+    is_position_half,
+};
 
 #[derive(bevy::ecs::query::QueryData)]
 pub struct GridQuery {
@@ -56,23 +72,6 @@ pub fn translation_in_parent(
     }
 }
 
-/// Where an entity is, in metres, in the frame of the nearest grid at or above it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AbsolutePosition {
-    /// The entity holding the `Grid` the position is expressed in.
-    pub grid: Entity,
-    pub position: DVec3,
-}
-
-/// Why an entity has no absolute position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum PositionError {
-    #[error("entity {0} does not exist")]
-    NoEntity(Entity),
-    #[error("entity {0} is not under a big_space grid, so it has no world position")]
-    NotOnGrid(Entity),
-}
-
 /// An entity's frame relative to its grid: the absolute position of the grid child it hangs
 /// from, plus the affine from the entity's local space to that child's origin, in grid axes.
 struct GridFrame {
@@ -110,12 +109,35 @@ pub fn root_grid(world: &mut World) -> Result<Entity, String> {
     }
 }
 
+fn placement_root(world: &mut World) -> Result<Option<Entity>, String> {
+    root_grid(world).map(Some)
+}
+
+/// Under a grid, `position` becomes a cell and an offset in it. Anywhere else there is no cell.
+fn place_in_frame(world: &mut World, entity: Entity, frame: Option<Entity>, position: DVec3) {
+    let placed = frame
+        .and_then(|frame| world.get::<Grid>(frame))
+        .map(|grid| grid.translation_to_grid(position));
+    let (cell, translation) = match placed {
+        Some((cell, translation)) => (Some(cell), translation),
+        None => (None, position.as_vec3()),
+    };
+    if world.get::<CellCoord>(entity).copied() != cell {
+        let mut entity_mut = world.entity_mut(entity);
+        match cell {
+            Some(cell) => entity_mut.insert(cell),
+            None => entity_mut.remove::<CellCoord>(),
+        };
+    }
+    write_translation(world, entity, translation);
+    set_parent(world, entity, frame);
+}
+
 /// Whether a field `path` into a value of `type_id` is half of a grid position:
 /// `Transform.translation` (also as `#0`, with or without a leading `.`), a whole `Transform`
 /// (empty path), or any part of a `CellCoord`. Either half alone names a different world point
 /// as the origin moves; [`set_absolute_position`] writes both.
-pub fn is_position_half(type_id: std::any::TypeId, path: &str) -> bool {
-    use std::any::TypeId;
+fn is_position_half(type_id: TypeId, path: &str) -> bool {
     if type_id == TypeId::of::<CellCoord>() {
         return true;
     }
@@ -134,10 +156,10 @@ pub fn is_position_half(type_id: std::any::TypeId, path: &str) -> bool {
 ///
 /// Composes a non-grid parent chain (a camera parented to an airship) up to the grid's child that
 /// holds the `CellCoord`. Stops at the first grid, which is correct while there is one root grid.
-pub fn absolute_position(world: &World, entity: Entity) -> Result<AbsolutePosition, PositionError> {
+pub fn absolute_position(world: &World, entity: Entity) -> Result<FramePosition, PositionError> {
     let frame = grid_frame(world, entity)?;
-    Ok(AbsolutePosition {
-        grid: frame.grid,
+    Ok(FramePosition {
+        frame: Some(frame.grid),
         position: frame.position(),
     })
 }
@@ -153,7 +175,7 @@ pub fn set_absolute_position(
     world: &mut World,
     entity: Entity,
     position: DVec3,
-) -> Result<AbsolutePosition, PositionError> {
+) -> Result<FramePosition, PositionError> {
     if world.get_entity(entity).is_err() {
         return Err(PositionError::NoEntity(entity));
     }
@@ -177,20 +199,17 @@ pub fn set_absolute_position(
                 .transform_point3((position - frame.origin).as_vec3());
             (local, None, frame.grid)
         }
-        (None, None) => return Err(PositionError::NotOnGrid(entity)),
+        (None, None) => return Err(PositionError::NoFrame(entity)),
     };
-    let mut entity_mut = world.entity_mut(entity);
-    match entity_mut.get_mut::<Transform>() {
-        Some(mut transform) => transform.translation = translation,
-        None => {
-            entity_mut.insert(Transform::from_translation(translation));
-        }
-    }
+    write_translation(world, entity, translation);
     if let Some(cell) = cell {
-        entity_mut.insert(cell);
+        world.entity_mut(entity).insert(cell);
     }
     let position = absolute_position(world, entity)?.position;
-    Ok(AbsolutePosition { grid, position })
+    Ok(FramePosition {
+        frame: Some(grid),
+        position,
+    })
 }
 
 /// The entity's absolute position and rotation in its grid's frame, over the same parent chain as
@@ -247,7 +266,7 @@ fn grid_frame(world: &World, entity: Entity) -> Result<GridFrame, PositionError>
     let mut current = entity;
     loop {
         let Some(parent) = world.get::<ChildOf>(current).map(ChildOf::parent) else {
-            return Err(PositionError::NotOnGrid(entity));
+            return Err(PositionError::NoFrame(entity));
         };
         let transform = transform_of(current);
         if let Some(grid) = world.get::<Grid>(parent) {
@@ -271,6 +290,7 @@ fn grid_frame(world: &World, entity: Entity) -> Result<GridFrame, PositionError>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spatial;
 
     fn world_with_grid() -> (World, Entity) {
         let mut world = World::new();
@@ -288,7 +308,7 @@ mod tests {
         let entity = world.spawn((ChildOf(grid), Transform::default())).id();
         let target = DVec3::new(1234.5, -20.0, 777.25);
         let set = set_absolute_position(&mut world, entity, target).unwrap();
-        assert_eq!(set.grid, grid);
+        assert_eq!(set.frame, Some(grid));
         assert_near(set.position, target);
         assert_near(absolute_position(&world, entity).unwrap().position, target);
         assert_ne!(
@@ -323,7 +343,7 @@ mod tests {
 
         let target = DVec3::new(250.0, 12.0, -190.0);
         let set = set_absolute_position(&mut world, child, target).unwrap();
-        assert_eq!(set.grid, grid);
+        assert_eq!(set.frame, Some(grid));
         assert_near(set.position, target);
         assert_near(absolute_position(&world, child).unwrap().position, target);
         assert!(world.get::<CellCoord>(child).is_none());
@@ -371,12 +391,69 @@ mod tests {
         let loose = world.spawn(Transform::default()).id();
         assert_eq!(
             absolute_position(&world, loose),
-            Err(PositionError::NotOnGrid(loose))
+            Err(PositionError::NoFrame(loose))
         );
         world.despawn(loose);
         assert_eq!(
             absolute_position(&world, loose),
             Err(PositionError::NoEntity(loose))
+        );
+    }
+
+    #[test]
+    fn the_grid_backend_answers_through_spatial() {
+        let mut world = World::new();
+        world.insert_resource(GRID_BACKEND);
+        let grid = world.spawn(Grid::new(100.0, 0.0)).id();
+        let entity = world
+            .spawn((
+                CellCoord::new(3, 0, -2),
+                Transform::from_xyz(1.0, 2.0, 3.0),
+                ChildOf(grid),
+            ))
+            .id();
+        let found = spatial::position(&world, entity).unwrap();
+        assert_eq!(found.frame, Some(grid));
+        assert_eq!(found.position, DVec3::new(301.0, 2.0, -197.0));
+        assert!(spatial::is_position_half(
+            &world,
+            TypeId::of::<CellCoord>(),
+            ""
+        ));
+        assert_eq!(spatial::placement_root(&mut world), Ok(Some(grid)));
+    }
+
+    #[test]
+    fn placing_in_a_frame_gives_and_takes_the_cell() {
+        let mut world = World::new();
+        world.insert_resource(GRID_BACKEND);
+        let grid = world.spawn(Grid::new(100.0, 0.0)).id();
+        let turned = Transform::from_rotation(Quat::from_rotation_y(1.0));
+        let entity = world.spawn(turned).id();
+        let far = DVec3::new(250_000.25, 50.0, -40.0);
+
+        spatial::place_in_frame(&mut world, entity, Some(grid), far);
+        assert_eq!(world.get::<ChildOf>(entity).unwrap().parent(), grid);
+        assert_eq!(spatial::position(&world, entity).unwrap().position, far);
+        assert_eq!(
+            world.get::<Transform>(entity).unwrap().rotation,
+            turned.rotation
+        );
+
+        // Placed where it already is, nothing is written: `Children` keeps its order.
+        world.clear_trackers();
+        spatial::place_in_frame(&mut world, entity, Some(grid), far);
+        let entity_ref = world.entity(entity);
+        assert!(!entity_ref.get_ref::<ChildOf>().unwrap().is_changed());
+        assert!(!entity_ref.get_ref::<CellCoord>().unwrap().is_changed());
+        assert!(!entity_ref.get_ref::<Transform>().unwrap().is_changed());
+
+        spatial::place_in_frame(&mut world, entity, None, DVec3::new(1.0, 2.0, 3.0));
+        let entity_ref = world.entity(entity);
+        assert!(!entity_ref.contains::<ChildOf>() && !entity_ref.contains::<CellCoord>());
+        assert_eq!(
+            entity_ref.get::<Transform>().unwrap().translation,
+            Vec3::new(1.0, 2.0, 3.0)
         );
     }
 }

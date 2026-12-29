@@ -16,7 +16,7 @@
 //! | Method | Why BRP cannot do it |
 //! | --- | --- |
 //! | `game.entities.list` | `world.query` filters by exact type path and cannot report a position that survives the floating origin. |
-//! | `game.position.get` / `.set` | Position is a `CellCoord` plus a `Transform`, relative to a moving origin. A bare `Transform` is wrong everywhere but one cell. |
+//! | `game.position.get` / `.set` | Absolute metres through `ename_engine::spatial`. With grids a position is a `CellCoord` plus a `Transform`, relative to a moving origin, and a bare `Transform` is wrong everywhere but one cell. |
 //! | `game.time.get` / `.set` | Nothing in BRP can freeze the world, and reading a world that is still advancing answers a different question. |
 //! | `game.logs.get` | Bevy's logs go to stderr, which a JSON-RPC client cannot see. |
 //! | `game.pid.get` | Nothing in BRP says which run of the process answered, so a restart between two calls is invisible. Also answers the OS process id (`os_pid`), so a launcher can tell its game from another one on the port, and the run's log tally (`log`), so a client notices errors it did not look for. Every command and job answer carries the same `run` and `log`. |

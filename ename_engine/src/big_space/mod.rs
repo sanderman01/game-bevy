@@ -25,12 +25,14 @@ pub enum GridSystems {
     Recentered,
 }
 
-/// Configures [`GridSystems`]. big_space's own plugins are added by
-/// [`EnginePlugins`](crate::EnginePlugins); this plugin only publishes the ordering.
+/// Makes [`grid::GRID_BACKEND`] the spatial backend, keeps followers attached to their grid and
+/// configures [`GridSystems`]. big_space's own plugins are added by
+/// [`EnginePlugins`](crate::EnginePlugins).
 pub struct BigSpacePlugin;
 
 impl Plugin for BigSpacePlugin {
     fn build(&self, app: &mut App) {
+        app.insert_resource(grid::GRID_BACKEND);
         app.configure_sets(
             PostUpdate,
             GridSystems::Recentered
