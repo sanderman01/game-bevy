@@ -1,0 +1,83 @@
+assets/examples/examples-stage/stage.scn.ron
+  s_cb10b4789c7640::t_8e1bbf139b35c9 77
+ename_big_space/src/camera.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-523
+ename_big_space/src/physics/collider_grid_transform.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-290
+example_game_bin/src/main.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 22
+ename_big_space/src/overlay.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-70
+ename_big_space/src/lib.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-38,40-132
+  s_cb10b4789c7640::t_a6f7509900f9f7 39
+ename_big_space/Cargo.toml
+  s_cb10b4789c7640::t_8ce2fc384af760 1-26
+ename_big_space/src/physics/mod.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-55
+ename_engine/src/physics/mod.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1,5,10-11
+ename_big_space/tests/ground_grid.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 1-157
+example_game_editor_bin/src/main.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 23
+ename_engine/src/lib.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-4,68-72
+ename_editor/src/camera_commands/tests.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 4
+ename_editor/src/big_space/grid_anchor.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 27
+ename_big_space/src/render_frame.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-26
+scripts/check-layers.sh
+  s_cb10b4789c7640::t_3635b1d9a771f0 29-32,34-35,50,53
+ename_big_space/tests/big_space_camera.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-973
+ename_editor/Cargo.toml
+  s_cb10b4789c7640::t_8e1bbf139b35c9 10-11,19
+ename_editor/src/camera.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 904
+ename_engine/src/stage/workflow.rs
+  s_cb10b4789c7640::t_a6f7509900f9f7 145
+ename_big_space/tests/physics_grid.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 2-70,72-1713
+  s_cb10b4789c7640::t_8e1bbf139b35c9 1,71
+ename_editor/src/big_space/camera.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 5-8
+example_game_bin/Cargo.toml
+  s_cb10b4789c7640::t_8e1bbf139b35c9 18
+example_game_editor_bin/Cargo.toml
+  s_cb10b4789c7640::t_8e1bbf139b35c9 13,18
+Cargo.toml
+  s_cb10b4789c7640::t_8ce2fc384af760 73
+ename_big_space/tests/stage_grid.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 1-103
+ename_big_space/src/physics/tests.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 32
+  s_cb10b4789c7640::t_8ce2fc384af760 1-31,33-104
+ename_editor/src/camera/stage_open_tests.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 25
+ename_big_space/src/grid.rs
+  s_cb10b4789c7640::t_8ce2fc384af760 1-10,14-461
+  s_cb10b4789c7640::t_8e1bbf139b35c9 11-13
+ename_big_space/tests/wait_grid.rs
+  s_cb10b4789c7640::t_8e1bbf139b35c9 1-99
+Cargo.lock
+  s_cb10b4789c7640::t_ca55dfa6df667a 3200-3212,3222,3481,3491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d517856acda6f74783dfbc996a029800166172de",
+  "prompts": {},
+  "sessions": {
+    "s_cb10b4789c7640": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c00bcfc6-da40-48e7-a385-6e774c451d2c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
