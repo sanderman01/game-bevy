@@ -1,0 +1,35 @@
+ename_editor/src/capture_sequence/tests.rs
+  s_cb10b4789c7640::t_0b86328fb769dc 7,112-151
+  s_cb10b4789c7640::t_1a1a5092d634fa 152
+ename_editor/src/menu.rs
+  s_cb10b4789c7640::t_0b86328fb769dc 2,21,62,76-154,157-168,292-313
+ename_engine/src/big_space/mod.rs
+  s_cb10b4789c7640::t_0b86328fb769dc 6-7,55-56
+ename_engine/src/big_space/overlay.rs
+  s_cb10b4789c7640::t_0b86328fb769dc 1-70
+ename_engine/src/debug_overlay/mod.rs
+  s_cb10b4789c7640::t_ccd1ce9c13ce25 3-5
+  s_cb10b4789c7640::t_0b86328fb769dc 2,37
+ename_engine/src/debug_switch/registry.rs
+  s_cb10b4789c7640::t_0b86328fb769dc 393-400
+ename_editor/src/lib.rs
+  s_cb10b4789c7640::t_0b86328fb769dc 61,98
+ename_editor/src/capture_sequence/mod.rs
+  s_cb10b4789c7640::t_0b86328fb769dc 54,329-330,591-592,600-603,614-638,671
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "51607c2cb492372443149c04f64b46cfb2ea96c7",
+  "prompts": {},
+  "sessions": {
+    "s_cb10b4789c7640": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c00bcfc6-da40-48e7-a385-6e774c451d2c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
