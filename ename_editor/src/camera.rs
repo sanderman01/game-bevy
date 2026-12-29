@@ -4,20 +4,21 @@
 
 use bevy::{
     camera::primitives::Aabb,
+    ecs::system::SystemState,
+    input::common_conditions::input_just_pressed,
     input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel},
     math::DVec3,
     prelude::*,
     transform::TransformSystems,
 };
-use ename_engine::big_space::grid;
 use ename_engine::big_space::{
-    BigSpace, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate, FrozenOrigin, Grid,
-    GridFollowCamera, Grids, root_frame_pose, set_origin_frozen,
+    BigSpace, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate, FrozenOrigin,
+    GridFollowCamera, set_origin_frozen,
 };
 use ename_engine::camera::MainCameraFilter;
 use ename_engine::debug_overlay::DebugOverlayHost;
 use ename_engine::debug_switch::{DebugSwitchAppExt, DebugSwitchSpec};
-use ename_engine::spatial::SpatialSystems;
+use ename_engine::spatial::{self, FramePosition, SpatialSystems};
 use ename_engine::stage::{StageId, StageMember, StageOpened, WorldLoaded};
 
 use crate::panels::{ActiveViewport, UiState};
@@ -27,6 +28,14 @@ use crate::panels::{ActiveViewport, UiState};
 /// at all; this one always does.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub(crate) struct EditorCamera;
+
+/// Triggered before the editor camera is placed in an opened stage or a loaded world, while it is
+/// still where it was. Whatever ties the camera to the old place lets go of it here; commands its
+/// observers queue are applied before the camera moves.
+#[derive(Event, Debug, Clone, Copy)]
+pub struct EditorCameraRelocating {
+    pub camera: Entity,
+}
 
 /// How the editor camera flies. The scroll wheel turns `speed` (see [`adjust_fly_speed`]).
 #[derive(Component, Reflect, Debug, Clone, Copy)]
@@ -64,14 +73,9 @@ pub(crate) struct FreeFlightState {
 }
 
 /// Marker for the small standalone entity [`OrbitFocus`] points at: the actual anchor orbiting
-/// pivots around and F-focus dollies to. A real entity, not a raw point, so
-/// [`apply_focus_on_f_key`] can re-parent it as a *sibling of the focused target* -- same `Grid`,
-/// same `CellCoord` -- and every later frame reads its position back out through *that* grid (see
-/// [`grid_local_position`]), rather than through whichever `Grid` the editor camera itself happens
-/// to be attached to. The latter is what a raw `DVec3` computed once and reinterpreted later
-/// against the camera's current attachment amounts to, and it breaks whenever the two disagree:
-/// the camera hasn't auto-attached to a grid yet, or (in a scene with more than one root `Grid`)
-/// attaches to a different one than the target sits in.
+/// pivots around and F-focus dollies to. A real entity, not a raw point, because a point means
+/// nothing without the frame it is in: placed in the target's outermost frame, it says which one,
+/// and stays right when the camera is in another, or in none yet.
 #[derive(Component, Reflect, Debug, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub(crate) struct EditorCameraFocus;
@@ -247,7 +251,9 @@ impl Plugin for EditorCameraPlugin {
                 // one-frame propagation lag before its snap is visually complete is the same
                 // trade-off `SpatialSystems::Settled` and grid attachment already accept
                 // elsewhere in this codebase.
-                apply_focus_on_f_key.in_set(crate::EditorSystems::ApplySelection),
+                focus_on_selection
+                    .run_if(input_just_pressed(KeyCode::KeyF))
+                    .in_set(crate::EditorSystems::ApplySelection),
             )
             .add_observer(place_camera_in_opened_stage)
             .add_observer(place_camera_in_loaded_world)
@@ -346,45 +352,34 @@ fn place_camera_in_loaded_world(loaded: On<WorldLoaded>, mut commands: Commands)
     });
 }
 
-/// Puts the editor camera at `main`'s pose, or at [`default_camera_transform`] in `root`'s grid.
+/// Puts the editor camera at `main`'s pose, or at [`default_camera_transform`] in `root`'s frame.
 fn place_camera_at_start(world: &mut World, root: Entity, main: Option<Entity>) {
     let Some(camera) = editor_camera(world) else {
         return;
     };
-    // An anchor on a grid the camera leaves would keep that grid's origin.
-    set_origin_frozen(world, camera, false);
+    world.trigger(EditorCameraRelocating { camera });
+    world.flush();
 
-    let (grid_entity, position, rotation) = match main {
-        // In the root grid's frame, as `sync_grid_attachment` would place it; the pivot then
-        // lands in the same grid. Absolute when the Main Camera is under no grid.
-        Some(main) => root_frame_pose(world, main),
+    let (frame, position, rotation) = match main {
+        // In the outermost frame, where the camera lives; the pivot then lands in the same one.
+        Some(main) => spatial::root_frame_pose(world, main),
         None => {
             let transform = default_camera_transform();
-            let grid_entity = world.get::<Grid>(root).is_some().then_some(root);
+            // A backend positions a frame in itself, so this asks whether `root` is one.
+            let frame = spatial::position(world, root)
+                .ok()
+                .and_then(|found| found.frame)
+                .filter(|&frame| frame == root);
             (
-                grid_entity,
+                frame,
                 transform.translation.as_dvec3(),
                 transform.rotation.as_dquat(),
             )
         }
     };
-    match grid_entity {
-        // The floating-origin election picks the camera up from there as any attached candidate.
-        Some(grid_entity) => {
-            world.entity_mut(camera).insert(ChildOf(grid_entity));
-            if let Err(err) = grid::set_absolute_pose(world, camera, position, rotation) {
-                warn!("could not place the editor camera in the opened stage: {err}");
-            }
-        }
-        None => {
-            world
-                .entity_mut(camera)
-                .remove::<(CellCoord, ChildOf)>()
-                .insert(
-                    Transform::from_translation(position.as_vec3())
-                        .with_rotation(rotation.as_quat()),
-                );
-        }
+    spatial::place_in_frame(world, camera, frame, position);
+    if let Some(mut transform) = world.get_mut::<Transform>(camera) {
+        transform.rotation = rotation.as_quat();
     }
     // The previous stage's orbit distance means nothing here.
     if let Some(mut orbit) = world.get_mut::<OrbitFocus>(camera) {
@@ -591,52 +586,40 @@ fn adjust_fly_speed(
 /// (the inverse of the spherical mapping below), so orbit continues smoothly from wherever the
 /// camera already points instead of snapping; it resets to `None` the frame orbit stops, so the
 /// next orbit-start re-initializes cleanly.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn apply_orbit(
-    mouse_button: Res<ButtonInput<MouseButton>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut mouse_move: MessageReader<MouseMotion>,
-    mut wheel: MessageReader<MouseWheel>,
+    world: &mut World,
+    input: &mut SystemState<OrbitInput>,
     mut orbiting: Local<Option<(f32, f32)>>,
-    grids: Grids,
-    // `Without<EditorCamera>`: `cams` below mutably borrows `Transform`/`CellCoord` on
-    // `EditorCamera` entities, and this query reads `Transform`/`CellCoord` immutably --
-    // without this filter, Bevy can't statically prove the two queries never alias the same
-    // entity and panics at schedule build time.
-    focuses: Query<
-        (&Transform, Option<&CellCoord>),
-        (With<EditorCameraFocus>, Without<EditorCamera>),
-    >,
-    mut cams: Query<
-        (
-            Entity,
-            &mut Transform,
-            &mut OrbitFocus,
-            Option<&mut CellCoord>,
-        ),
-        With<EditorCamera>,
-    >,
 ) {
+    let Ok((mouse_button, keyboard, mut mouse_move, mut wheel)) = input.get_mut(world) else {
+        return;
+    };
+    // Read whether or not they are used, so motion from before the drag never lands in it.
+    let drag: Vec2 = mouse_move.read().map(|motion| motion.delta).sum();
+    let ticks = scroll_ticks(&mut wheel);
     if !orbit_active(&mouse_button, &keyboard) {
         *orbiting = None;
-        mouse_move.clear();
-        wheel.clear();
         return;
     }
+    // Negated: scrolling up (positive ticks) zooms *in*, so it has to shrink the distance to the
+    // pivot. That is the convention Blender, Maya and Unreal all share, and the opposite of
+    // [`adjust_fly_speed`], where scrolling up raising the number is itself the convention.
+    let zoom = scroll_factor(&keyboard, -ticks);
 
-    let Ok((camera, mut transform, mut focus, cell)) = cams.single_mut() else {
-        mouse_move.clear();
-        wheel.clear();
+    let Some(camera) = editor_camera(world) else {
         return;
     };
-    // Read through the focus entity's *own* grid attachment, not the camera's -- see
-    // `EditorCameraFocus`'s doc comment for why that distinction is the whole point.
-    let Ok((focus_transform, focus_cell)) = focuses.get(focus.entity) else {
-        mouse_move.clear();
-        wheel.clear();
+    let (Some(&transform), Some(&focus)) = (
+        world.get::<Transform>(camera),
+        world.get::<OrbitFocus>(camera),
+    ) else {
         return;
     };
-    let focus_point = grid_local_position(&grids, focus_transform, focus_cell, focus.entity);
+    if world.get::<Transform>(focus.entity).is_none() {
+        return;
+    }
+    // Where the pivot is in its *own* frame, not the camera's -- see `EditorCameraFocus`.
+    let pivot = frame_position(world, focus.entity);
 
     let (yaw, pitch) = orbiting.get_or_insert_with(|| {
         let forward = transform.forward();
@@ -646,25 +629,22 @@ fn apply_orbit(
         )
     });
 
-    if let Some(total) = mouse_move.read().map(|e| e.delta).reduce(|sum, i| sum + i) {
-        // Opposite sign from `write_editor_camera_intent`'s `-0.1`: a fly-yaw rotation of angle
-        // `theta` about world-Y leaves `forward.x == -sin(theta)`, but the spherical convention
-        // below has `forward.x == sin(yaw)`, i.e. `yaw == -theta` -- so a *positive* per-pixel
-        // factor here reproduces the same on-screen turning direction fly-look's negative one
-        // does. Pitch keeps the fly paths' sign: both this convention's `forward.y == sin(pitch)`
-        // and a fly-pitch rotation's `forward.y == sin(theta)` agree without a flip.
-        *yaw += total.x * ORBIT_MOUSE_SENSITIVITY_DEG_PER_PIXEL.to_radians();
-        *pitch += total.y * -ORBIT_MOUSE_SENSITIVITY_DEG_PER_PIXEL.to_radians();
-    }
+    // Opposite sign from `write_editor_camera_intent`'s `-0.1`: a fly-yaw rotation of angle
+    // `theta` about world-Y leaves `forward.x == -sin(theta)`, but the spherical convention below
+    // has `forward.x == sin(yaw)`, i.e. `yaw == -theta` -- so a *positive* per-pixel factor here
+    // reproduces the same on-screen turning direction fly-look's negative one does. Pitch keeps
+    // the fly path's sign: both this convention's `forward.y == sin(pitch)` and a fly-pitch
+    // rotation's `forward.y == sin(theta)` agree without a flip.
+    *yaw += drag.x * ORBIT_MOUSE_SENSITIVITY_DEG_PER_PIXEL.to_radians();
+    *pitch += drag.y * -ORBIT_MOUSE_SENSITIVITY_DEG_PER_PIXEL.to_radians();
     *pitch = pitch.clamp(-MAX_CAMERA_PITCH, MAX_CAMERA_PITCH);
 
-    let ticks = scroll_ticks(&mut wheel);
+    let mut distance = focus.distance;
     if ticks != 0.0 {
-        // Negated: scrolling up (positive ticks) zooms *in*, so it has to shrink the distance to
-        // the pivot. That is the convention Blender, Maya and Unreal all share, and the opposite of
-        // [`adjust_fly_speed`], where scrolling up raising the number is itself the convention.
-        let distance = f64::from(focus.distance) * scroll_factor(&keyboard, -ticks);
-        focus.distance = distance.max(f64::from(MIN_ORBIT_DISTANCE)) as f32;
+        distance = (f64::from(distance) * zoom).max(f64::from(MIN_ORBIT_DISTANCE)) as f32;
+        if let Some(mut focus) = world.get_mut::<OrbitFocus>(camera) {
+            focus.distance = distance;
+        }
     }
 
     let forward = Vec3::new(
@@ -672,50 +652,32 @@ fn apply_orbit(
         pitch.sin(),
         -(yaw.cos() * pitch.cos()),
     );
-    let absolute = focus_point - forward.as_dvec3() * focus.distance as f64;
-    place_camera(&mut transform, cell, grids.parent_grid(camera), absolute);
-    transform.look_to(forward, Vec3::Y);
-}
-
-/// The absolute double-precision position of `entity`'s own `(cell, transform)`, expressed in
-/// whichever `Grid` `entity` itself is parented to -- or plain `transform.translation` when it
-/// isn't grid-attached at all. Deliberately keyed off `entity`'s *own* attachment, never the
-/// editor camera's: see [`EditorCameraFocus`] for why that distinction matters.
-fn grid_local_position(
-    grids: &Grids,
-    transform: &Transform,
-    cell: Option<&CellCoord>,
-    entity: Entity,
-) -> DVec3 {
-    match (cell, grids.parent_grid(entity)) {
-        (Some(cell), Some(grid)) => grid.grid_position_double(cell, transform),
-        _ => transform.translation.as_dvec3(),
+    // In the pivot's frame, so a camera that was in another one moves into it.
+    let position = pivot.position - forward.as_dvec3() * f64::from(distance);
+    spatial::place_in_frame(world, camera, pivot.frame, position);
+    if let Some(mut transform) = world.get_mut::<Transform>(camera) {
+        transform.look_to(forward, Vec3::Y);
     }
 }
 
-/// Sets `transform` (and, while grid-attached, `cell`) so together they represent the absolute
-/// position `absolute` -- expressed in `grid`'s own coordinate frame when `cell`/`grid` are both
-/// present, or as a plain world position otherwise. Shared by [`apply_orbit`] and
-/// [`apply_focus_on_f_key`], the two places that place `EditorCamera` at a computed double
-/// precision position rather than integrating a per-frame delta: [`Grid::translation_to_grid`]
-/// (the same conversion big_space's own `camera_controller` uses to fold a large translation back
-/// into a small one) is what keeps the leftover single-precision `Transform::translation` small
-/// -- and so numerically stable -- relative to the grid, rather than to a floating origin that may
-/// be many cells away by the time an orbit around a multi-cell target finishes crossing them.
-fn place_camera(
-    transform: &mut Transform,
-    cell: Option<Mut<CellCoord>>,
-    grid: Option<&Grid>,
-    absolute: DVec3,
-) {
-    match (cell, grid) {
-        (Some(mut cell), Some(grid)) => {
-            let (new_cell, new_translation) = grid.translation_to_grid(absolute);
-            cell.set_if_neq(new_cell);
-            transform.translation = new_translation;
-        }
-        _ => transform.translation = absolute.as_vec3(),
-    }
+/// What [`apply_orbit`] reads. Its own readers, so clearing the fly path's does not consume events
+/// it would otherwise see.
+type OrbitInput<'w, 's> = (
+    Res<'w, ButtonInput<MouseButton>>,
+    Res<'w, ButtonInput<KeyCode>>,
+    MessageReader<'w, 's, MouseMotion>,
+    MessageReader<'w, 's, MouseWheel>,
+);
+
+/// Where `entity` is. One the backend places in no frame is read by its own `Transform`: the
+/// editor camera and its pivot live parentless until a stage gives them a frame.
+pub(crate) fn frame_position(world: &World, entity: Entity) -> FramePosition {
+    spatial::position(world, entity).unwrap_or_else(|_| FramePosition {
+        frame: None,
+        position: world
+            .get::<Transform>(entity)
+            .map_or(DVec3::ZERO, |transform| transform.translation.as_dvec3()),
+    })
 }
 
 /// Integrates the intent into the camera's `Transform`, with the velocity smoothed over frames
@@ -821,6 +783,25 @@ fn combined_focus_radius<'a>(
     max_distance_sq.map_or(DEFAULT_FOCUS_RADIUS, f32::sqrt)
 }
 
+/// [`combined_focus_radius`] over `target` and everything below it, not just whatever `Aabb` (if
+/// any) sits on the target itself.
+fn hierarchy_radius(world: &World, target: Entity, center: Vec3) -> f32 {
+    let mut aabbs = Vec::new();
+    let mut pending = vec![target];
+    while let Some(entity) = pending.pop() {
+        if let (Some(global), Some(aabb)) = (
+            world.get::<GlobalTransform>(entity),
+            world.get::<Aabb>(entity),
+        ) {
+            aabbs.push((global, aabb));
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            pending.extend(children.iter());
+        }
+    }
+    combined_focus_radius(center, aabbs)
+}
+
 /// The 8 corners of `aabb`, in the local space it's expressed in.
 fn aabb_corners(aabb: &Aabb) -> [Vec3A; 8] {
     let min = aabb.min();
@@ -843,77 +824,15 @@ fn focus_distance(radius: f32, fov: f32) -> f32 {
     (radius / (fov / 2.0).tan() * FOCUS_PADDING).max(MIN_FOCUS_DISTANCE)
 }
 
-/// The pure geometry behind F-focus, split out from [`apply_focus_on_f_key`] so it can be unit
-/// tested without a `UiState`: dollies `transform` (and, while grid-attached, `cell` -- see
-/// [`place_camera`]) to frame a target at `target_position` with the given `radius`/`fov`, keeping
-/// the camera's current facing (Unreal's F-key reframes without reorienting), and records the
-/// resulting distance on `focus` so a following orbit drag matches the dolly. `focus.entity`
-/// itself is *not* touched here -- `apply_focus_on_f_key` re-parents and repositions it as a
-/// sibling of the focused target separately, before calling this. `target_position` is double
-/// precision and in the same coordinate frame [`place_camera`] expects `absolute` in -- grid-local
-/// when `cell`/`grid` are given, plain world otherwise.
-fn apply_focus(
-    transform: &mut Transform,
-    focus: &mut OrbitFocus,
-    cell: Option<Mut<CellCoord>>,
-    grid: Option<&Grid>,
-    target_position: DVec3,
-    radius: f32,
-    fov: f32,
-) {
-    let distance = focus_distance(radius, fov);
-    focus.distance = distance;
-    let current_forward = transform.forward().as_vec3();
-    let absolute = target_position - current_forward.as_dvec3() * distance as f64;
-    place_camera(transform, cell, grid, absolute);
-}
-
-/// Unreal-style F-key focus. Gated the same way `gizmo::gizmo_keyboard_shortcuts` is -- only while
-/// the pointer is over Scene View and it's the active tab -- and only while exactly one entity is
-/// selected.
+/// Unreal-style F-key focus: dollies the camera to frame the selected entity, keeping its facing,
+/// and moves the orbit pivot onto it so a following orbit drag turns around it. Gated the same way
+/// `gizmo::gizmo_keyboard_shortcuts` is -- only while the pointer is over Scene View and it's the
+/// active tab -- and only while exactly one entity is selected.
 ///
-/// `UiState` is `Option`al here (unlike the gizmo's own `Res<UiState>`) purely so this system
-/// doesn't panic in this module's tests, which build a minimal `App` without `PanelsPlugin`;
-/// `PanelsPlugin` always inserts it in the real editor, so `None` never happens outside tests.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn apply_focus_on_f_key(
-    mut commands: Commands,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    ui_state: Option<Res<UiState>>,
-    grids: Grids,
-    // `Without<EditorCamera>`: `cams` below mutably borrows `CellCoord` on `EditorCamera`
-    // entities, and this query reads it immutably -- without this filter, Bevy can't statically
-    // prove the two queries never alias the same entity (a user could technically select the
-    // camera itself and press F) and panics at schedule build time.
-    targets: Query<
-        (
-            &GlobalTransform,
-            &Transform,
-            Option<&CellCoord>,
-            Option<&ChildOf>,
-            Option<&Aabb>,
-        ),
-        Without<EditorCamera>,
-    >,
-    // Walks the target's descendants to size the focus dolly off the whole hierarchy's bounds,
-    // not just whatever `Aabb` (if any) sits directly on the selected entity itself.
-    children_query: Query<&Children>,
-    aabbs: Query<(&GlobalTransform, &Aabb)>,
-    mut cams: Query<
-        (
-            Entity,
-            &mut Transform,
-            &mut OrbitFocus,
-            Option<&Projection>,
-            Option<&mut CellCoord>,
-        ),
-        With<EditorCamera>,
-    >,
-) {
-    if !keyboard.just_pressed(KeyCode::KeyF) {
-        return;
-    }
-    let Some(ui_state) = ui_state else {
+/// `UiState` may be missing: this module's tests build a minimal `App` without `PanelsPlugin`,
+/// which always inserts it in the real editor.
+fn focus_on_selection(world: &mut World) {
+    let Some(ui_state) = world.get_resource::<UiState>() else {
         return;
     };
     if ui_state.active_viewport != ActiveViewport::Scene || !ui_state.pointer_in_viewport {
@@ -922,62 +841,49 @@ fn apply_focus_on_f_key(
     let &[target] = ui_state.selected_entities.as_slice() else {
         return;
     };
-    let Ok((target_global, target_transform, target_cell, target_parent, aabb)) =
-        targets.get(target)
-    else {
-        return;
-    };
-    let Ok((camera, mut transform, mut focus, projection, camera_cell)) = cams.single_mut() else {
-        return;
-    };
+    focus_on(world, target);
+}
 
-    let target_aabb = aabb.map(|aabb| (target_global, aabb));
-    let descendant_aabbs = children_query
-        .iter_descendants(target)
-        .filter_map(|descendant| aabbs.get(descendant).ok());
-    let radius = combined_focus_radius(
-        target_global.translation(),
-        target_aabb.into_iter().chain(descendant_aabbs),
-    );
-    let fov = match projection {
+/// Frames `target` in the editor camera, as [`focus_on_selection`] describes. Nothing happens for
+/// an entity that is nowhere, or for the camera itself.
+fn focus_on(world: &mut World, target: Entity) {
+    let Some(camera) = editor_camera(world) else {
+        return;
+    };
+    let (Some(&target_global), Some(&transform), Some(focus)) = (
+        world.get::<GlobalTransform>(target),
+        world.get::<Transform>(camera),
+        world.get::<OrbitFocus>(camera),
+    ) else {
+        return;
+    };
+    if target == camera {
+        return;
+    }
+    let pivot = focus.entity;
+    let fov = match world.get::<Projection>(camera) {
         Some(Projection::Perspective(perspective)) => perspective.fov,
         _ => DEFAULT_FOCUS_FOV,
     };
-    // Computed directly from the target's own components (not by reading `focus.entity` back)
-    // because the re-parent below goes through `Commands` and so hasn't landed yet -- reading the
-    // focus entity this same frame would see its *old* position. These are the exact values the
-    // focus entity is being set to, so this is what its `grid_local_position` will read as from
-    // next frame on (see `apply_orbit`).
-    let target_position = grid_local_position(&grids, target_transform, target_cell, target);
-    apply_focus(
-        &mut transform,
-        &mut focus,
-        camera_cell,
-        grids.parent_grid(camera),
-        target_position,
-        radius,
-        fov,
-    );
 
-    // Move the focus entity to sit where the target is: same `Grid` (as a sibling -- same
-    // `ChildOf` parent as the target itself, not wherever the camera happens to be attached),
-    // same `CellCoord`, same local `Transform`. From here on, `apply_orbit` reads the pivot back
-    // out through this entity's own grid attachment instead of the camera's.
-    let mut focus_entity = commands.entity(focus.entity);
-    focus_entity.insert(*target_transform);
-    match target_parent {
-        Some(parent) => focus_entity.insert(ChildOf(parent.parent())),
-        None => focus_entity.remove::<ChildOf>(),
-    };
-    match target_cell {
-        Some(&cell) => focus_entity.insert(cell),
-        None => focus_entity.remove::<CellCoord>(),
-    };
+    let radius = hierarchy_radius(world, target, target_global.translation());
+    let distance = focus_distance(radius, fov);
+
+    // The outermost frame: the target may be a part of something, and the camera never is.
+    let (frame, target_position, _) = spatial::root_frame_pose(world, target);
+    let position = target_position - transform.forward().as_dvec3() * f64::from(distance);
+    spatial::place_in_frame(world, camera, frame, position);
+    if world.get_entity(pivot).is_ok() {
+        spatial::place_in_frame(world, pivot, frame, target_position);
+    }
+    if let Some(mut focus) = world.get_mut::<OrbitFocus>(camera) {
+        focus.distance = distance;
+    }
 }
 
 /// Clears whatever would move `camera` after a pose was written from outside the input path:
 /// the flight velocity, and the orbit pivot. The pivot moves to `focus` (absolute
-/// metres in the camera's grid), or `distance` ahead of the camera when `None`, and the orbit
+/// metres in the camera's frame), or `distance` ahead of the camera when `None`, and the orbit
 /// distance becomes the camera's distance to it, so the next Alt+RMB orbit does not jump.
 pub(crate) fn reset_editor_camera_motion(world: &mut World, camera: Entity, focus: Option<DVec3>) {
     if let Some(mut state) = world.get_mut::<FreeFlightState>(camera)
@@ -998,49 +904,27 @@ fn move_orbit_focus(world: &mut World, camera: Entity, focus: Option<DVec3>) {
     let Some(transform) = world.get::<Transform>(camera).copied() else {
         return;
     };
-    let parent = world.get::<ChildOf>(camera).map(ChildOf::parent);
-    let grid = parent.and_then(|parent| world.get::<Grid>(parent).map(|grid| (parent, grid)));
-    let camera_position = match (grid, world.get::<CellCoord>(camera)) {
-        (Some((_, grid)), Some(cell)) => grid.grid_position_double(cell, &transform),
-        _ => transform.translation.as_dvec3(),
-    };
-    let focus = focus.unwrap_or_else(|| {
-        camera_position + transform.forward().as_dvec3() * f64::from(orbit.distance)
-    });
-    let distance = (focus.distance(camera_position) as f32).max(MIN_ORBIT_DISTANCE);
-    // The pivot lives in the camera's grid, as F-focus would leave it for a target there.
-    let placed = match grid {
-        Some((grid_entity, grid)) => {
-            let (cell, translation) = grid.translation_to_grid(focus);
-            (Some((grid_entity, cell)), translation)
-        }
-        None => (None, focus.as_vec3()),
-    };
+    let FramePosition { frame, position } = frame_position(world, camera);
+    let focus = focus
+        .unwrap_or_else(|| position + transform.forward().as_dvec3() * f64::from(orbit.distance));
+    let distance = (focus.distance(position) as f32).max(MIN_ORBIT_DISTANCE);
     let pivot = if world.get_entity(orbit.entity).is_ok() {
         orbit.entity
     } else {
         let pivot = world
-            .spawn((EditorCameraFocus, Name::new("Editor Camera Focus")))
+            .spawn((
+                EditorCameraFocus,
+                Transform::default(),
+                Name::new("Editor Camera Focus"),
+            ))
             .id();
         if let Some(mut orbit) = world.get_mut::<OrbitFocus>(camera) {
             orbit.entity = pivot;
         }
         pivot
     };
-    let mut focus_entity = world.entity_mut(pivot);
-    match placed {
-        (Some((grid_entity, cell)), translation) => {
-            focus_entity.insert((
-                ChildOf(grid_entity),
-                cell,
-                Transform::from_translation(translation),
-            ));
-        }
-        (None, translation) => {
-            focus_entity.remove::<(ChildOf, CellCoord)>();
-            focus_entity.insert(Transform::from_translation(translation));
-        }
-    }
+    // The pivot lives in the camera's frame, as F-focus would leave it for a target there.
+    spatial::place_in_frame(world, pivot, frame, focus);
     if let Some(mut orbit) = world.get_mut::<OrbitFocus>(camera)
         && orbit.distance != distance
     {
@@ -1076,7 +960,7 @@ pub(crate) const MAX_EDITOR_PITCH_DEGREES: f64 = 89.0;
 /// Ranks the editor camera's floating-origin candidacy, and its frozen anchor's if it has one, by
 /// whether its view is the one shown. The anchor copied the camera's priority when it was frozen,
 /// so without this it would keep outranking the stage's camera. `UiState` is `Option`al, as for
-/// [`apply_focus_on_f_key`], so the camera can be tested without the panels.
+/// [`focus_on_selection`], so the camera can be tested without the panels.
 fn follow_shown_view(
     ui_state: Option<Res<UiState>>,
     cameras: Query<(Entity, Option<&FrozenOrigin>), With<EditorCamera>>,
@@ -1106,7 +990,7 @@ mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
     use ename_engine::big_space::{
-        BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord,
+        BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid,
     };
     use std::time::Duration;
 
@@ -1697,40 +1581,23 @@ mod tests {
     }
 
     #[test]
-    fn orbit_pivots_around_the_focus_entitys_own_grid_even_when_the_camera_never_attaches() {
-        // Regression test for the actual bug this design fixes: the focus entity's position must
-        // be read through *its own* grid attachment, not the camera's. This `Grid` deliberately
-        // carries no `BigSpace` marker, so `sync_grid_attachment` (which only considers
-        // `With<BigSpace>` roots) never auto-attaches the camera to it -- the camera stays
-        // `CellCoord`-less for the whole test, exactly the "camera hasn't attached to the target's
-        // grid" scenario `EditorCameraFocus` exists to handle.
+    fn orbit_moves_the_camera_into_the_grid_its_pivot_is_in() {
+        // This `Grid` carries no `BigSpace` marker, so `sync_grid_attachment` never attaches the
+        // camera to it: at the start the pivot is in a grid and the camera is in none.
         let mut app = test_app();
         app.update();
-        let camera = app
-            .world_mut()
-            .query_filtered::<Entity, With<EditorCamera>>()
-            .single(app.world())
-            .unwrap();
+        let camera = editor_camera(&mut app);
         let focus_entity = app.world().get::<OrbitFocus>(camera).unwrap().entity;
 
         let grid_entity = app.world_mut().spawn(Grid::default()).id();
-        let cell = CellCoord::new(2, 0, 0);
-        let local = Transform::from_xyz(1.0, 0.0, 0.0);
-        app.world_mut()
-            .entity_mut(focus_entity)
-            .insert((cell, local, ChildOf(grid_entity)));
-        let expected_focus_position = app
-            .world()
-            .get::<Grid>(grid_entity)
-            .unwrap()
-            .grid_position_double(&cell, &local);
+        app.world_mut().entity_mut(focus_entity).insert((
+            CellCoord::new(2, 0, 0),
+            Transform::from_xyz(1.0, 0.0, 0.0),
+            ChildOf(grid_entity),
+        ));
+        assert!(!app.world().entity(camera).contains::<CellCoord>());
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::AltLeft);
+        hold_orbit(&mut app);
         for _ in 0..10 {
             app.world_mut().write_message(MouseMotion {
                 delta: Vec2::new(3.0, 1.0),
@@ -1738,26 +1605,44 @@ mod tests {
             app.update();
         }
 
+        let pivot = spatial::position(app.world(), focus_entity).unwrap();
+        let placed = spatial::position(app.world(), camera).unwrap();
+        assert_eq!(placed.frame, Some(grid_entity));
+        let distance = placed.position.distance(pivot.position);
+        let focus_distance = f64::from(app.world().get::<OrbitFocus>(camera).unwrap().distance);
         assert!(
-            !app.world().entity(camera).contains::<CellCoord>(),
-            "test setup assumption broken: the camera auto-attached to the grid, so this no \
-             longer exercises the camera/focus grid mismatch"
+            (distance - focus_distance).abs() / focus_distance < 1e-3,
+            "expected the camera to orbit at distance {focus_distance} from {pivot:?}, got \
+             {distance} (camera at {placed:?})"
         );
-        let camera_translation = app
-            .world()
-            .get::<Transform>(camera)
-            .unwrap()
-            .translation
-            .as_dvec3();
-        let distance = camera_translation.distance(expected_focus_position);
-        let focus_distance = app.world().get::<OrbitFocus>(camera).unwrap().distance as f64;
-        let relative_error = (distance - focus_distance).abs() / focus_distance;
+    }
+
+    #[test]
+    fn motion_from_before_an_orbit_drag_does_not_turn_the_camera() {
+        let mut app = test_app();
+        app.update();
+        let camera = editor_camera(&mut app);
+        let before = app.world().get::<Transform>(camera).unwrap().rotation;
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(500.0, 0.0),
+        });
+        app.update();
+        hold_orbit(&mut app);
+        app.update();
+        let after = app.world().get::<Transform>(camera).unwrap().rotation;
         assert!(
-            relative_error < 1e-3,
-            "expected the camera to orbit at distance {focus_distance} from the grid-attached \
-             focus point {expected_focus_position:?}, got {distance} (camera at \
-             {camera_translation:?})"
+            before.angle_between(after) < 1e-3,
+            "{before:?} vs {after:?}"
         );
+    }
+
+    fn hold_orbit(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::AltLeft);
     }
 
     #[test]
@@ -1839,62 +1724,107 @@ mod tests {
     }
 
     #[test]
-    fn focus_frames_target_using_its_aabb_and_camera_fov_while_preserving_facing() {
+    fn focus_distance_comes_from_the_aabb_and_the_fov() {
         let aabb = Aabb {
             center: Vec3A::ZERO,
-            half_extents: Vec3A::new(1.0, 1.0, 1.0),
+            half_extents: Vec3A::ONE,
         };
-        let global = GlobalTransform::IDENTITY;
-        let radius = combined_focus_radius(Vec3::ZERO, [(&global, &aabb)]);
+        let radius = combined_focus_radius(Vec3::ZERO, [(&GlobalTransform::IDENTITY, &aabb)]);
         assert!(
             (radius - 3.0_f32.sqrt()).abs() < 1e-5,
             "radius should be the distance from the origin to a (1,1,1) corner, got {radius}"
         );
-
         let fov = core::f32::consts::FRAC_PI_2; // 90 degrees: tan(fov/2) == 1
-        let expected_distance = radius / (fov / 2.0).tan() * FOCUS_PADDING;
-        let distance = focus_distance(radius, fov);
-        assert!((distance - expected_distance).abs() < 1e-5);
+        assert!((focus_distance(radius, fov) - radius * FOCUS_PADDING).abs() < 1e-5);
+    }
 
-        let mut transform = Transform::from_xyz(0.0, 0.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y);
-        let forward_before = transform.forward().as_vec3();
-        // `Entity::PLACEHOLDER`: `apply_focus` never reads or writes `focus.entity`, only
-        // `focus.distance` -- see its doc comment for why the entity itself is handled by the
-        // caller instead.
-        let mut focus = OrbitFocus {
-            entity: Entity::PLACEHOLDER,
-            distance: 999.0,
-        };
-        let target_position = DVec3::new(5.0, 0.0, 0.0);
+    /// Focuses `target` and checks the camera looks at `expected` from the focus distance, facing
+    /// as before, with the pivot on it.
+    fn assert_focus_frames(app: &mut App, target: Entity, frame: Option<Entity>, expected: DVec3) {
+        let camera = editor_camera(app);
+        let forward = app.world().get::<Transform>(camera).unwrap().forward();
+        focus_on(app.world_mut(), target);
 
-        // `None, None`: this is the not-grid-attached path -- `place_camera` writes straight to
-        // `transform.translation` with no `CellCoord`/`Grid` involved, same as before this
-        // function grew grid-attached double precision support.
-        apply_focus(
-            &mut transform,
-            &mut focus,
-            None,
-            None,
-            target_position,
-            radius,
-            fov,
-        );
-
-        assert!((focus.distance - expected_distance).abs() < 1e-5);
+        let focus = *app.world().get::<OrbitFocus>(camera).unwrap();
+        let distance = focus_distance(DEFAULT_FOCUS_RADIUS, DEFAULT_FOCUS_FOV);
+        assert!((focus.distance - distance).abs() < 1e-5);
+        let placed = frame_position(app.world(), camera);
+        let pivot = frame_position(app.world(), focus.entity);
+        assert_eq!((placed.frame, pivot.frame), (frame, frame));
         assert!(
-            transform.forward().as_vec3().distance(forward_before) < 1e-5,
-            "F-focus must preserve the camera's current facing"
+            pivot.position.distance(expected) < 1e-2,
+            "the pivot is at {pivot:?}, not at {expected}"
         );
-        let expected_translation =
-            target_position - forward_before.as_dvec3() * expected_distance as f64;
+        let looking_at = placed.position + forward.as_dvec3() * f64::from(distance);
         assert!(
-            transform
-                .translation
-                .as_dvec3()
-                .distance(expected_translation)
-                < 1e-4,
-            "expected translation {expected_translation:?}, got {:?}",
-            transform.translation
+            looking_at.distance(expected) < 1e-2,
+            "the camera at {placed:?} looks at {looking_at}, not at {expected}"
+        );
+        let after = app.world().get::<Transform>(camera).unwrap().forward();
+        assert!(after.distance(*forward) < 1e-5, "F-focus must keep facing");
+    }
+
+    #[test]
+    fn focus_frames_an_entity_outside_every_grid() {
+        let mut app = test_app();
+        app.update();
+        let target = app
+            .world_mut()
+            .spawn(Transform::from_xyz(5.0, 0.0, 0.0))
+            .id();
+        assert_focus_frames(&mut app, target, None, DVec3::new(5.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn focus_frames_a_part_of_something_in_a_far_cell() {
+        let mut app = grid_attached_test_app();
+        let grid = app
+            .world_mut()
+            .query_filtered::<Entity, With<BigSpace>>()
+            .single(app.world())
+            .unwrap();
+        let ship = app.world_mut().spawn(Transform::default()).id();
+        let at = DVec3::new(250_000.0, 1500.0, -90_000.0);
+        spatial::place_in_frame(app.world_mut(), ship, Some(grid), at);
+        let part = app
+            .world_mut()
+            .spawn((Transform::from_xyz(0.0, 3.0, 7.0), ChildOf(ship)))
+            .id();
+        let expected = at + DVec3::new(0.0, 3.0, 7.0);
+        assert_focus_frames(&mut app, part, Some(grid), expected);
+    }
+
+    #[test]
+    fn focus_on_the_editor_camera_itself_does_nothing() {
+        let mut app = grid_attached_test_app();
+        let camera = editor_camera(&mut app);
+        let before = frame_position(app.world(), camera).position;
+        focus_on(app.world_mut(), camera);
+        assert_eq!(frame_position(app.world(), camera).position, before);
+    }
+
+    #[derive(Resource, Default)]
+    struct Relocated(Vec<Entity>);
+
+    #[test]
+    fn loading_a_world_announces_the_relocation_and_places_the_camera_flat() {
+        let mut app = test_app();
+        app.update();
+        let camera = editor_camera(&mut app);
+        app.init_resource::<Relocated>();
+        app.add_observer(
+            |relocating: On<EditorCameraRelocating>, mut seen: ResMut<Relocated>| {
+                seen.0.push(relocating.camera);
+            },
+        );
+        let root = app.world_mut().spawn(Transform::default()).id();
+        app.world_mut().trigger(WorldLoaded { root });
+        app.update();
+        assert_eq!(app.world().resource::<Relocated>().0, vec![camera]);
+        assert!(app.world().get::<ChildOf>(camera).is_none());
+        assert_eq!(
+            app.world().get::<Transform>(camera).unwrap().translation,
+            EDITOR_CAMERA_INIT_POS
         );
     }
 

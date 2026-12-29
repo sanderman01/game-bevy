@@ -57,7 +57,7 @@ pub(crate) enum EditorSystems {
     EguiKeyFilter,
 }
 
-pub use camera::EditorCameraSettings;
+pub use camera::{EditorCameraRelocating, EditorCameraSettings};
 pub use menu::ViewMenuAppExt;
 
 /// The editor, as a target adds it. Configure with the `with_*` methods;
