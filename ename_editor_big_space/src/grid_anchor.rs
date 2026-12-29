@@ -7,7 +7,7 @@
 //! snapshot is a whole cell stale, so the next frame places the entity a cell's width away
 //! -- which recenters it again, and it runs off across the grid a cell per frame.
 //!
-//! Same class of problem as `ename_engine`'s physics grid writeback, and the same shape of fix: read
+//! Same class of problem as `ename_big_space`'s physics writeback, and the same shape of fix: read
 //! the offset big_space applied and put it through to the value that is out of date.
 //!
 //! # Ordering assumption

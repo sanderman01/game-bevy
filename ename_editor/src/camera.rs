@@ -204,7 +204,7 @@ impl Plugin for EditorCameraPlugin {
                 Update,
                 (
                     apply_camera_settings.run_if(resource_changed::<EditorCameraSettings>),
-                    replace_lost_orbit_focus,
+                    (respawn_lost_editor_camera, replace_lost_orbit_focus).chain(),
                 ),
             )
             .add_systems(Startup, spawn_editor_camera)
@@ -422,6 +422,27 @@ fn spawn_editor_camera(mut commands: Commands, settings: Res<EditorCameraSetting
     ));
 }
 
+/// Brings back a camera that was despawned with the frame it was in, so the Scene View is not dead
+/// until a restart.
+fn respawn_lost_editor_camera(
+    mut commands: Commands,
+    settings: Res<EditorCameraSettings>,
+    cameras: Query<(), With<EditorCamera>>,
+    pivots: Query<Entity, With<EditorCameraFocus>>,
+) {
+    if !cameras.is_empty() {
+        return;
+    }
+    error!(
+        "the editor camera was despawned, so a new one starts at the default pose. If the stage \
+         took it along, the plugin that adds the world's spatial backend to the editor is missing."
+    );
+    for pivot in &pivots {
+        commands.entity(pivot).despawn();
+    }
+    spawn_editor_camera(commands, settings);
+}
+
 fn apply_camera_settings(
     settings: Res<EditorCameraSettings>,
     mut cameras: Query<&mut Projection, With<EditorCamera>>,
@@ -595,8 +616,9 @@ fn apply_orbit(
         -(yaw.cos() * pitch.cos()),
     );
     // In the pivot's frame, so a camera that was in another one moves into it.
+    let frame = frame_or_cameras(world, camera, pivot.frame);
     let position = pivot.position - forward.as_dvec3() * f64::from(distance);
-    spatial::place_in_frame(world, camera, pivot.frame, position);
+    spatial::place_in_frame(world, camera, frame, position);
     if let Some(mut transform) = world.get_mut::<Transform>(camera) {
         transform.look_to(forward, Vec3::Y);
     }
@@ -620,6 +642,12 @@ pub(crate) fn frame_position(world: &World, entity: Entity) -> FramePosition {
             .get::<Transform>(entity)
             .map_or(DVec3::ZERO, |transform| transform.translation.as_dvec3()),
     })
+}
+
+/// `frame`, or the one `camera` is in for something in none. Leaving its frame would take the camera
+/// out of the world it shows, and nothing would put it back.
+fn frame_or_cameras(world: &World, camera: Entity, frame: Option<Entity>) -> Option<Entity> {
+    frame.or_else(|| frame_position(world, camera).frame)
 }
 
 /// Integrates the intent into the camera's `Transform`, with the velocity smoothed over frames
@@ -813,6 +841,7 @@ fn focus_on(world: &mut World, target: Entity) {
 
     // The outermost frame: the target may be a part of something, and the camera never is.
     let (frame, target_position, _) = spatial::root_frame_pose(world, target);
+    let frame = frame_or_cameras(world, camera, frame);
     let position = target_position - transform.forward().as_dvec3() * f64::from(distance);
     spatial::place_in_frame(world, camera, frame, position);
     if world.get_entity(pivot).is_ok() {
@@ -904,7 +933,7 @@ mod tests {
     use super::*;
     use bevy::math::DQuat;
     use bevy::time::TimeUpdateStrategy;
-    use ename_engine::spatial::{SpatialBackend, SpatialPlugin};
+    use ename_engine::spatial::{PositionError, SpatialBackend, SpatialPlugin};
     use std::time::Duration;
 
     fn editor_camera(app: &mut App) -> Entity {
@@ -1143,6 +1172,26 @@ mod tests {
         let mut query = app.world_mut().query::<(&EditorCamera, Option<&ChildOf>)>();
         let (_, parent) = query.single(app.world()).unwrap();
         assert!(parent.is_none());
+    }
+
+    /// Its content can go away with a frame no add-on rescues it from.
+    #[test]
+    fn a_despawned_camera_comes_back_with_one_pivot() {
+        let mut app = test_app();
+        app.update();
+        let camera = editor_camera(&mut app);
+        app.world_mut().despawn(camera);
+        app.update();
+        app.update();
+
+        let camera = editor_camera(&mut app);
+        let pivot = app.world().get::<OrbitFocus>(camera).unwrap().entity;
+        let pivots: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<EditorCameraFocus>>()
+            .iter(app.world())
+            .collect();
+        assert_eq!(pivots, [pivot]);
     }
 
     #[test]
@@ -1610,6 +1659,32 @@ mod tests {
             .spawn((Transform::from_xyz(0.0, 3.0, 7.0), ChildOf(ship)))
             .id();
         assert_focus_frames(&mut app, part, None, DVec3::new(200.0, 53.0, -83.0));
+    }
+
+    #[test]
+    fn focus_on_something_in_no_frame_keeps_the_camera_in_its_own() {
+        // A backend whose frames are parents.
+        fn parent(world: &World, entity: Entity) -> Result<FramePosition, PositionError> {
+            let position = world.get::<Transform>(entity).unwrap().translation;
+            Ok(FramePosition {
+                frame: world.get::<ChildOf>(entity).map(ChildOf::parent),
+                position: position.as_dvec3(),
+            })
+        }
+        let mut app = test_app();
+        app.insert_resource(SpatialBackend {
+            position: parent,
+            ..SpatialBackend::FLAT
+        });
+        app.update();
+        let camera = editor_camera(&mut app);
+        let frame = app.world_mut().spawn(Transform::default()).id();
+        app.world_mut().entity_mut(camera).insert(ChildOf(frame));
+        let target = app
+            .world_mut()
+            .spawn(Transform::from_xyz(5.0, 0.0, 0.0))
+            .id();
+        assert_focus_frames(&mut app, target, Some(frame), DVec3::new(5.0, 0.0, 0.0));
     }
 
     #[test]

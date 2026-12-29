@@ -57,14 +57,9 @@ fn app() -> App {
 
 /// Spawns a root grid and lets the camera attach to it, as opening a stage does.
 fn open_grid(app: &mut App) -> Entity {
-    // The `Transform` is not optional: attachment picks the nearest root by `GlobalTransform`.
     let grid = app
         .world_mut()
-        .spawn((
-            BigSpace::default(),
-            Grid::new(EDGE, 0.0),
-            Transform::default(),
-        ))
+        .spawn((BigSpace::default(), Grid::new(EDGE, 0.0)))
         .id();
     app.update();
     app.update();
@@ -103,6 +98,16 @@ fn hold(app: &mut App, key: KeyCode) {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(key);
+}
+
+fn orbit(app: &mut App) {
+    hold(app, KeyCode::AltLeft);
+    for _ in 0..10 {
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(3.0, 1.0),
+        });
+        app.update();
+    }
 }
 
 #[test]
@@ -158,13 +163,7 @@ fn orbit_moves_the_camera_into_the_grid_its_pivot_is_in() {
     ));
     assert!(!app.world().entity(camera).contains::<CellCoord>());
 
-    hold(&mut app, KeyCode::AltLeft);
-    for _ in 0..10 {
-        app.world_mut().write_message(MouseMotion {
-            delta: Vec2::new(3.0, 1.0),
-        });
-        app.update();
-    }
+    orbit(&mut app);
 
     let placed = spatial::position(app.world(), camera).unwrap();
     assert_eq!(placed.frame, Some(grid));
@@ -175,6 +174,24 @@ fn orbit_moves_the_camera_into_the_grid_its_pivot_is_in() {
         (distance - expected).abs() < 1e-2,
         "orbits at {distance}, not at {expected}"
     );
+}
+
+/// Attachment moves only the camera, so in a world nobody announced the pivot is in no grid yet.
+#[test]
+fn orbiting_a_pivot_in_no_grid_keeps_the_camera_in_its_own() {
+    let mut app = app();
+    let grid = open_grid(&mut app);
+    let camera = editor_camera(&mut app);
+    let focus = pivot(app.world(), camera);
+    assert!(!app.world().entity(focus).contains::<ChildOf>());
+
+    orbit(&mut app);
+
+    let placed = spatial::position(app.world(), camera).unwrap();
+    assert_eq!(placed.frame, Some(grid));
+    let pivot_at = app.world().get::<Transform>(focus).unwrap().translation;
+    let distance = placed.position.distance(pivot_at.as_dvec3());
+    assert!((distance - 10.0).abs() < 1e-2, "orbits at {distance}");
 }
 
 /// Closing a stage despawns its grid and everything in it, the orbit pivot included; the camera is
@@ -214,11 +231,7 @@ fn a_frozen_origin_is_let_go_before_the_camera_moves_to_another_world() {
 
     let root = app
         .world_mut()
-        .spawn((
-            BigSpace::default(),
-            Grid::new(EDGE, 0.0),
-            Transform::default(),
-        ))
+        .spawn((BigSpace::default(), Grid::new(EDGE, 0.0)))
         .id();
     app.world_mut().trigger(WorldLoaded { root });
     app.update();
