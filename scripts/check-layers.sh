@@ -12,7 +12,7 @@ check() {
     # violation hidden behind a default feature still fails the check.
     # The tree is captured before the grep runs: with both in one pipeline, the `|| true`
     # for grep's legitimate no-match exit would also swallow a `cargo tree` failure.
-    deps=$(cargo tree -p "$crate" -e normal --prefix none \
+    deps=$(cargo tree -p "$crate" -e normal,build --prefix none \
         | awk 'NR > 1 { print $1 }' \
         | sort -u)
     found=$(printf '%s\n' "$deps" | grep -xE "$forbidden" || true)
