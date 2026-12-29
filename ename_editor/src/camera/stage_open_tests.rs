@@ -114,6 +114,7 @@ fn app(dir: &Path) -> App {
         EditorCameraPlugin {
             settings: default(),
         },
+        crate::big_space::EditorBigSpacePlugin,
     ))
     .init_resource::<Opened>()
     .add_observer(count_opened)
@@ -496,14 +497,15 @@ fn load_game_world(app: &mut App, shot: Option<Shot>) -> Entity {
     root
 }
 
-/// Counts warnings logged by the editor camera's module.
+/// Counts warnings logged by the editor's camera modules.
 struct CameraWarnings(Arc<AtomicUsize>);
 
 impl<S: bevy::log::tracing::Subscriber> Layer<S> for CameraWarnings {
     fn on_event(&self, event: &bevy::log::tracing::Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
         if *metadata.level() == bevy::log::Level::WARN
-            && metadata.target() == "ename_editor::camera"
+            && ["ename_editor::camera", "ename_editor::big_space::camera"]
+                .contains(&metadata.target())
         {
             self.0.fetch_add(1, Ordering::Relaxed);
         }

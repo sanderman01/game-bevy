@@ -37,6 +37,7 @@ pub(crate) fn base_app() -> App {
         EditorCameraPlugin {
             settings: default(),
         },
+        crate::big_space::EditorBigSpacePlugin,
         CommandPlugin,
         WaitPlugin,
         CameraCommandsPlugin,

@@ -24,9 +24,8 @@ impl Plugin for SelectionPlugin {
     }
 }
 
-/// The editor's own gizmos. A group of its own rather than the default one, because the default
-/// group is what switches big_space's cell-partition bounds off -- see
-/// `ename_engine::debug_overlay`.
+/// The editor's own gizmos. A group of its own rather than the default one, which third-party
+/// gizmos draw through and an overlay switch may turn off.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 #[reflect(Default)]
 pub(crate) struct EditorGizmos;

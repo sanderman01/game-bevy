@@ -936,7 +936,7 @@ fn live_virtual_camera(world: &mut World, camera: Entity) -> Option<Entity> {
         .map(|(entity, _)| entity)
 }
 
-/// Absolute pose, or the plain `Transform` of a camera with no grid (an editor before any stage
+/// Absolute pose, or the plain `Transform` of a camera with no frame (an editor before any stage
 /// has loaded).
 pub(crate) fn read_pose(world: &World, camera: Entity) -> Option<(DVec3, DQuat)> {
     match spatial::pose(world, camera) {

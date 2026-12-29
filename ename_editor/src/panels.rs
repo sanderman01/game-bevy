@@ -73,14 +73,15 @@ fn is_keyboard_entry(event: &egui::Event) -> bool {
 /// every pass. `viewport.rs` uses it to decide which camera is live, and `gizmo`/`selection` use
 /// it to confirm the pointer is over Scene View specifically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ActiveViewport {
+pub enum ActiveViewport {
     #[default]
     Scene,
     Game,
 }
 
+/// What the editor's panels show and hold: the dock, the selection and which view is live.
 #[derive(Resource)]
-pub(crate) struct UiState {
+pub struct UiState {
     state: DockState<Tab>,
     pub(crate) active_viewport: ActiveViewport,
     pub(crate) viewport_rect: egui::Rect,
@@ -92,6 +93,11 @@ pub(crate) struct UiState {
 }
 
 impl UiState {
+    /// Which of Scene View / Game View is shown.
+    pub fn active_viewport(&self) -> ActiveViewport {
+        self.active_viewport
+    }
+
     /// The two viewports and nothing else; windows open from the `Window` menu. Their leaf has
     /// the dock's focus, so the view shown owns the keyboard from the first frame.
     pub(crate) fn new() -> Self {

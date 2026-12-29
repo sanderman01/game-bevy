@@ -129,12 +129,6 @@ pub(crate) struct ViewMenuPlugin;
 impl Plugin for ViewMenuPlugin {
     fn build(&self, app: &mut App) {
         app.add_view_menu_switch(
-            "camera.freeze_origin",
-            "Freeze Camera Origin",
-            "Keep flying without recentering the world around the camera. \
-             Disabled with no Grid loaded -- there is nothing to freeze.",
-        )
-        .add_view_menu_switch(
             "overlay.physics",
             "Avian Physics Gizmos",
             "Collider wireframes, body axes and joints, drawn by avian3d.",
@@ -144,12 +138,6 @@ impl Plugin for ViewMenuPlugin {
             "Debug Overlay",
             "Panes down the sides of each view: Statistics (frame, CPU and GPU times) and what \
              the game adds (F3).",
-        )
-        .add_view_menu_switch(
-            "overlay.grids",
-            "Big Space Grid Gizmos",
-            "big_space's grid axes and the bounds of the cells around the origin. Disabled \
-             without ename_engine's `big_space_debug` feature.",
         );
     }
 }

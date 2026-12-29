@@ -11,13 +11,8 @@ use bevy::{
     prelude::*,
     transform::TransformSystems,
 };
-use ename_engine::big_space::{
-    BigSpace, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate, FrozenOrigin,
-    GridFollowCamera, set_origin_frozen,
-};
 use ename_engine::camera::MainCameraFilter;
 use ename_engine::debug_overlay::DebugOverlayHost;
-use ename_engine::debug_switch::{DebugSwitchAppExt, DebugSwitchSpec};
 use ename_engine::spatial::{self, FramePosition, SpatialSystems};
 use ename_engine::stage::{StageId, StageMember, StageOpened, WorldLoaded};
 
@@ -27,7 +22,7 @@ use crate::panels::{ActiveViewport, UiState};
 /// which tags whatever camera a loaded stage defines for the Game View -- that one may not exist
 /// at all; this one always does.
 #[derive(Component, Debug, Default, Clone, Copy)]
-pub(crate) struct EditorCamera;
+pub struct EditorCamera;
 
 /// Triggered before the editor camera is placed in an opened stage or a loaded world, while it is
 /// still where it was. Whatever ties the camera to the old place lets go of it here; commands its
@@ -110,18 +105,6 @@ impl EditorCameraIntent {
 }
 
 const EDITOR_CAMERA_INIT_POS: Vec3 = vec3(0.0, 10.0, 60.0);
-
-/// Outranks the candidate a stage nominates (priority `0` by convention), so while the Scene View
-/// is shown, the world recenters around this camera rather than around whatever the stage picked.
-///
-/// These constants live here, not in the engine, because the editor owns the mode that decides
-/// them: while the Game View is shown, [`follow_shown_view`] drops the editor camera to
-/// [`HIDDEN_EDITOR_CAMERA_ORIGIN_PRIORITY`], below the stage's candidate, so the origin -- and
-/// everything that details the world around it, such as terrain LOD -- follows the camera being
-/// looked through. The engine still knows only "highest priority wins". See
-/// `docs/design/floating-origin.md`.
-const EDITOR_CAMERA_ORIGIN_PRIORITY: i32 = 100;
-const HIDDEN_EDITOR_CAMERA_ORIGIN_PRIORITY: i32 = -100;
 
 /// How the editor camera is set up. Seeded by `EditorPlugins::with_camera_far`; reflected, so
 /// the Resources tab can change it while the editor runs.
@@ -219,14 +202,10 @@ impl Plugin for EditorCameraPlugin {
                 Update,
                 (
                     apply_camera_settings.run_if(resource_changed::<EditorCameraSettings>),
-                    follow_shown_view,
                     replace_lost_orbit_focus,
                 ),
             )
-            .add_systems(
-                Startup,
-                (spawn_editor_camera, disable_default_camera_inputs),
-            )
+            .add_systems(Startup, spawn_editor_camera)
             .add_systems(
                 PostUpdate,
                 (
@@ -249,37 +228,14 @@ impl Plugin for EditorCameraPlugin {
                 // system cannot be both in a set and ordered before/after that same set. F-focus
                 // is a discrete keypress action, not a continuous per-frame integrator; a
                 // one-frame propagation lag before its snap is visually complete is the same
-                // trade-off `SpatialSystems::Settled` and grid attachment already accept
+                // trade-off `SpatialSystems::Settled` and frame attachment already accept
                 // elsewhere in this codebase.
                 focus_on_selection
                     .run_if(input_just_pressed(KeyCode::KeyF))
                     .in_set(crate::EditorSystems::ApplySelection),
             )
             .add_observer(place_camera_in_opened_stage)
-            .add_observer(place_camera_in_loaded_world)
-            .add_bool_debug_switch(
-                DebugSwitchSpec::new(
-                    "camera",
-                    "camera.freeze_origin",
-                    "Keep the floating origin where it is while the editor camera flies; needs a \
-                     grid.",
-                ),
-                origin_frozen,
-                set_editor_origin_frozen,
-            );
-    }
-}
-
-/// `None` with no editor camera, or one not on a grid: there is nothing to freeze.
-fn origin_frozen(world: &World) -> Option<bool> {
-    let camera = editor_camera(world)?;
-    world.get::<CellCoord>(camera)?;
-    Some(world.get::<FrozenOrigin>(camera).is_some())
-}
-
-fn set_editor_origin_frozen(world: &mut World, frozen: bool) {
-    if let Some(camera) = editor_camera(world) {
-        set_origin_frozen(world, camera, frozen);
+            .add_observer(place_camera_in_loaded_world);
     }
 }
 
@@ -322,7 +278,7 @@ fn default_camera_transform() -> Transform {
 }
 
 /// Moves the editor camera into a stage that replaced every other: to the stage's Main Camera, or
-/// to [`default_camera_transform`] in the stage's root grid if it has none. Stages do not share a
+/// to [`default_camera_transform`] in the stage's own frame if it has none. Stages do not share a
 /// frame, so the pose the camera had in the previous stage means nothing in this one. An additive
 /// open keeps the camera where it is, as a hot reload does (which is no open at all).
 fn place_camera_in_opened_stage(opened: On<StageOpened>, mut commands: Commands) {
@@ -341,12 +297,6 @@ fn place_camera_in_opened_stage(opened: On<StageOpened>, mut commands: Commands)
 fn place_camera_in_loaded_world(loaded: On<WorldLoaded>, mut commands: Commands) {
     let root = loaded.root;
     commands.queue(move |world: &mut World| {
-        if world.get::<BigSpace>(root).is_none() || world.get::<ChildOf>(root).is_some() {
-            warn!(
-                "WorldLoaded's root {root} is not a top-level BigSpace; the editor camera may \
-                 land in the wrong frame"
-            );
-        }
         let main = main_camera_under(world, root);
         place_camera_at_start(world, root, main);
     });
@@ -440,7 +390,7 @@ fn spawn_editor_camera(mut commands: Commands, settings: Res<EditorCameraSetting
     let spawn_transform = default_camera_transform();
     let focus_position =
         spawn_transform.translation + spawn_transform.forward() * DEFAULT_FOCUS_DISTANCE;
-    // Not grid-attached at spawn (no target has ever been focused yet): a plain root entity,
+    // In no frame at spawn (no target has ever been focused yet): a plain root entity,
     // matching `EditorCamera`'s own state before it first attaches.
     let focus = commands
         .spawn((
@@ -451,9 +401,7 @@ fn spawn_editor_camera(mut commands: Commands, settings: Res<EditorCameraSetting
         .id();
     commands.spawn((
         EditorCamera,
-        GridFollowCamera,
         EditorFlight::default(),
-        FloatingOriginCandidate(EDITOR_CAMERA_ORIGIN_PRIORITY),
         FreeFlightState::default(),
         OrbitFocus {
             entity: focus,
@@ -507,14 +455,6 @@ fn scroll_factor(keyboard: &ButtonInput<KeyCode>, ticks: f64) -> f64 {
         SCROLL_FINE_FACTOR
     };
     base.powf(ticks)
-}
-
-/// big_space's own WASD/Space/Ctrl/Q-E-roll bindings (`default_camera_inputs`) are never wanted
-/// here: the editor camera has its own, and a game camera with big_space's controller must not fly
-/// along on the same keys. `BigSpaceCameraInput::reset` preserves `defaults_disabled`, so setting
-/// this once at startup is enough.
-fn disable_default_camera_inputs(mut input: ResMut<BigSpaceCameraInput>) {
-    input.defaults_disabled = true;
 }
 
 /// WASD move, Q/E down/up, mouse look -- Unreal's viewport camera bindings. No roll.
@@ -895,7 +835,7 @@ pub(crate) fn reset_editor_camera_motion(world: &mut World, camera: Entity, focu
 }
 
 /// Moves `camera`'s orbit pivot to `focus`, or `distance` ahead when `None`, and sets the orbit
-/// distance to match. Spawns a new pivot when the old one is gone: it lives in a stage's grid,
+/// distance to match. Spawns a new pivot when the old one is gone: it lives in a stage's frame,
 /// so unloading the stage despawns it.
 fn move_orbit_focus(world: &mut World, camera: Entity, focus: Option<DVec3>) {
     let Some(orbit) = world.get::<OrbitFocus>(camera).copied() else {
@@ -933,7 +873,7 @@ fn move_orbit_focus(world: &mut World, camera: Entity, focus: Option<DVec3>) {
 }
 
 /// Puts a new orbit pivot ahead of the editor camera when its pivot was despawned with the stage
-/// grid it lived in, so orbiting and F-focus keep working after a stage is closed or reopened.
+/// frame it lived in, so orbiting and F-focus keep working after a stage is closed or reopened.
 fn replace_lost_orbit_focus(world: &mut World) {
     let lost: Vec<Entity> = world
         .query_filtered::<(Entity, &OrbitFocus), With<EditorCamera>>()
@@ -956,34 +896,6 @@ pub(crate) fn orbit_focus(world: &World, camera: Entity) -> Option<(Entity, f32)
 
 /// The pitch the editor camera can hold, in degrees: [`correct_camera_roll`] clamps to it.
 pub(crate) const MAX_EDITOR_PITCH_DEGREES: f64 = 89.0;
-
-/// Ranks the editor camera's floating-origin candidacy, and its frozen anchor's if it has one, by
-/// whether its view is the one shown. The anchor copied the camera's priority when it was frozen,
-/// so without this it would keep outranking the stage's camera. `UiState` is `Option`al, as for
-/// [`focus_on_selection`], so the camera can be tested without the panels.
-fn follow_shown_view(
-    ui_state: Option<Res<UiState>>,
-    cameras: Query<(Entity, Option<&FrozenOrigin>), With<EditorCamera>>,
-    mut candidates: Query<&mut FloatingOriginCandidate>,
-) {
-    let Some(ui_state) = ui_state else {
-        return;
-    };
-    let priority = match ui_state.active_viewport {
-        ActiveViewport::Scene => EDITOR_CAMERA_ORIGIN_PRIORITY,
-        ActiveViewport::Game => HIDDEN_EDITOR_CAMERA_ORIGIN_PRIORITY,
-    };
-    for (camera, frozen) in &cameras {
-        let anchor = frozen.map(|FrozenOrigin(anchor)| *anchor);
-        for entity in std::iter::once(camera).chain(anchor) {
-            if let Ok(mut candidate) = candidates.get_mut(entity)
-                && candidate.0 != priority
-            {
-                candidate.0 = priority;
-            }
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1264,6 +1176,7 @@ mod tests {
             .add_plugins(EditorCameraPlugin {
                 settings: default(),
             })
+            .add_plugins(crate::big_space::EditorBigSpacePlugin)
             // Real-time headless `App::update()` calls run with a near-zero `Time::delta`,
             // which the flight integrator's smoothing formulas correctly read as "barely move
             // this frame" -- that's accurate integration, not a bug, but it makes a real-time
