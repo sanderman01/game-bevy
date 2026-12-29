@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     AssetRoot, SaveStageError, SourcePath, StageId, StageMember, StageSource,
-    commands::{resolve_source_path, spawn_stage_root, write_stage_file},
+    commands::{engine_made_root, resolve_source_path, spawn_stage_root, write_stage_file},
     opening::StageOpened,
     world::unload_world,
 };
@@ -19,7 +19,7 @@ pub fn new_stage(world: &mut World) -> Entity {
     unload_world(world);
     let id = StageId(Uuid::new_v4());
     let root = world
-        .spawn((id, StageMember(id), Name::new("New Stage")))
+        .spawn((engine_made_root(id), Name::new("New Stage")))
         .id();
     world.trigger(StageOpened {
         root,

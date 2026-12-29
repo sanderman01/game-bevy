@@ -296,6 +296,17 @@ pub enum SaveStageError {
     ReadOnlySource(std::io::Error),
 }
 
+/// A stage root made here, not loaded. It has a `Transform` because Bevy propagates one only down
+/// from a root that has its own.
+pub(super) fn engine_made_root(id: StageId) -> impl Bundle {
+    (
+        id,
+        StageMember(id),
+        Transform::default(),
+        Visibility::default(),
+    )
+}
+
 /// Saves every entity tagged `StageMember(id)` to `path` -- a literal filesystem destination,
 /// not an asset-relative address -- choosing a format by `path`'s extension. Records the
 /// resolved root's new [`StageSource`], derived from `path` via [`AssetRoot`] when `path` falls
@@ -340,7 +351,7 @@ pub fn write_stage_file(path: &str, world: &mut World, id: StageId) -> Result<()
                     single
                 }
                 _ => {
-                    let synthetic = world.spawn((id, StageMember(id))).id();
+                    let synthetic = world.spawn(engine_made_root(id)).id();
                     for &orphan in &top_level {
                         world.entity_mut(orphan).insert(ChildOf(synthetic));
                     }

@@ -112,6 +112,40 @@ fn new_stage_unloads_everything_and_spawns_an_empty_tagged_root() {
     );
 }
 
+/// Bevy propagates a transform only down from a root that has one.
+#[test]
+fn what_is_under_a_root_the_engine_made_follows_its_transform() {
+    let dir = temp_stage_dir("engine_made_roots");
+    let mut app = test_app(&dir);
+    app.add_plugins(TransformPlugin);
+
+    let new_root = new_stage(app.world_mut());
+    let id = StageId(Uuid::new_v4());
+    let tops = [(); 2].map(|()| {
+        app.world_mut()
+            .spawn((StageMember(id), Transform::default()))
+            .id()
+    });
+    let path = dir.join("two_tops.scn.ron");
+    write_stage_file(path.to_str().unwrap(), app.world_mut(), id).unwrap();
+    let saved_root = app.world().get::<ChildOf>(tops[0]).unwrap().parent();
+
+    for root in [new_root, saved_root] {
+        let child = app
+            .world_mut()
+            .spawn((Transform::default(), ChildOf(root)))
+            .id();
+        app.update();
+        app.world_mut()
+            .get_mut::<Transform>(child)
+            .unwrap()
+            .translation = Vec3::new(1.0, 2.0, 3.0);
+        app.update();
+        let global = app.world().get::<GlobalTransform>(child).unwrap();
+        assert_eq!(global.translation(), Vec3::new(1.0, 2.0, 3.0));
+    }
+}
+
 #[test]
 fn open_stage_unloads_every_other_stage_before_loading_the_target() {
     let dir = temp_stage_dir("open_exclusive");
