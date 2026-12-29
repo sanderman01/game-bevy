@@ -45,8 +45,9 @@ check ename_asset_alias 'ename_asset_package|ename_asset_content|ename_engine|en
 check ename_asset_package 'ename_asset_content|ename_engine|ename_editor|example_game_lib|ename_remote|ename_mcp'
 # The glue may name both asset crates and nothing above it.
 check ename_asset_content 'ename_engine|ename_editor|example_game_lib'
-check ename_editor "example_game_lib|ename_remote|$network"
-check example_game_lib 'ename_editor'
+check ename_editor "example_game_lib|ename_remote|$grids|$network"
+check ename_editor_big_space "ename_remote|ename_mcp|example_.*|$network"
+check example_game_lib 'ename_editor|ename_editor_big_space'
 check ename_remote "ename_editor|example_game_lib|$grids"
 # The sidecar is a separate process. A first-party dependency here would mean it had started
 # linking the engine it is supposed to talk to over a socket.
@@ -67,6 +68,6 @@ check ename_xtask 'ename_asset_content|ename_engine|ename_editor|example_game_li
 # purpose -- so there is nothing above it to forbid and no check for it here.
 # The minimal binary is the one that has to stay clean: it must never name the editor, and never
 # `ename_remote`, which is unauthenticated write access to the world.
-check example_game_bin 'ename_editor|ename_remote'
+check example_game_bin 'ename_editor|ename_editor_big_space|ename_remote'
 
 exit "$fail"

@@ -3219,11 +3219,22 @@ dependencies = [
  "bevy_egui",
  "egui",
  "egui_dock",
- "ename_big_space",
  "ename_engine",
  "rfd",
  "schemars",
  "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ename_editor_big_space"
+version = "0.0.0"
+dependencies = [
+ "bevy",
+ "ename_big_space",
+ "ename_editor",
+ "ename_engine",
  "serde_json",
  "tempfile",
 ]
@@ -3490,6 +3501,7 @@ dependencies = [
  "bevy",
  "ename_big_space",
  "ename_editor",
+ "ename_editor_big_space",
  "ename_engine",
  "ename_remote",
  "example_game_lib",

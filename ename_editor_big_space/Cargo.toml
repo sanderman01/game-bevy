@@ -1,0 +1,24 @@
+[package]
+name = "ename_editor_big_space"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+# big_space's hierarchy validation and the `overlay.grids` gizmos; see `ename_big_space`.
+big_space_debug = ["ename_big_space/debug"]
+
+[dependencies]
+bevy = { workspace = true }
+ename_big_space = { workspace = true }
+ename_editor = { workspace = true }
+ename_engine = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

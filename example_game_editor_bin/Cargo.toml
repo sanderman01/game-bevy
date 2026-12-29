@@ -11,12 +11,13 @@ default = ["dev"]
 # Development-only Bevy features. Must be off for a shipping build.
 dev = ["bevy/dynamic_linking", "bevy/dev"]
 # big_space's hierarchy validation and the `overlay.grids` gizmos; see `ename_big_space`.
-big_space_debug = ["ename_editor/big_space_debug"]
+big_space_debug = ["ename_editor_big_space/big_space_debug"]
 
 [dependencies]
 bevy = { workspace = true }
 ename_big_space = { workspace = true }
 ename_editor = { workspace = true }
+ename_editor_big_space = { workspace = true }
 ename_engine = { workspace = true, features = ["tar", "zip"] }
 ename_remote = { workspace = true }
 example_game_lib = { workspace = true }

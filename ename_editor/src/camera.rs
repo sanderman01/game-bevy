@@ -184,8 +184,10 @@ const MAX_CAMERA_PITCH: f32 = 89.0 * core::f32::consts::PI / 180.0;
 /// Floor on `OrbitFocus::distance`, so scrolling in can't pull the camera through the pivot.
 const MIN_ORBIT_DISTANCE: f32 = 0.1;
 
-/// Spawns `EditorCamera` and drives it from Unreal-style bindings.
-pub(crate) struct EditorCameraPlugin {
+/// Spawns `EditorCamera` and drives it from Unreal-style bindings. Part of
+/// [`EditorPlugins`](crate::EditorPlugins); needs no window or panels, so an app without them can
+/// add it alone.
+pub struct EditorCameraPlugin {
     pub settings: EditorCameraSettings,
 }
 
@@ -900,38 +902,10 @@ pub(crate) const MAX_EDITOR_PITCH_DEGREES: f64 = 89.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::math::DQuat;
     use bevy::time::TimeUpdateStrategy;
-    use ename_big_space::{
-        BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid,
-    };
+    use ename_engine::spatial::{SpatialBackend, SpatialPlugin};
     use std::time::Duration;
-
-    /// The app the real editor actually runs once a stage is loaded: a root `BigSpace` grid, so
-    /// `sync_grid_attachment` attaches `EditorCamera` to it and the camera's `Transform` is relative
-    /// to a cell. The plain [`test_app`] runs `CellCoord`-less, a state the real editor is only ever
-    /// in before a stage has loaded.
-    fn grid_attached_test_app() -> App {
-        let mut app = test_app();
-        // `Transform` (and so `GlobalTransform`) is not optional here: `sync_grid_attachment`
-        // picks the nearest root by `GlobalTransform`, so a root without one never matches its
-        // query and the camera silently stays detached.
-        app.world_mut()
-            .spawn((BigSpace::default(), Grid::default(), Transform::default()));
-        // Two updates: the first spawns the camera and queues its attachment, the second lets that
-        // land so the camera has its `CellCoord` before the test body runs.
-        app.update();
-        app.update();
-        let attached = app
-            .world_mut()
-            .query_filtered::<Entity, (With<EditorCamera>, With<CellCoord>)>()
-            .single(app.world())
-            .is_ok();
-        assert!(
-            attached,
-            "grid_attached_test_app must leave the camera attached to the BigSpace grid"
-        );
-        app
-    }
 
     fn editor_camera(app: &mut App) -> Entity {
         app.world_mut()
@@ -962,7 +936,8 @@ mod tests {
 
     #[test]
     fn one_scroll_tick_down_leaves_a_usable_fly_speed() {
-        let mut app = grid_attached_test_app();
+        let mut app = test_app();
+        app.update();
         let camera = editor_camera(&mut app);
         let before = fly_speed(&app, camera);
 
@@ -982,7 +957,8 @@ mod tests {
 
     #[test]
     fn one_scroll_tick_up_does_not_multiply_the_fly_speed_several_fold() {
-        let mut app = grid_attached_test_app();
+        let mut app = test_app();
+        app.update();
         let camera = editor_camera(&mut app);
         let before = fly_speed(&app, camera);
 
@@ -1002,7 +978,8 @@ mod tests {
 
     #[test]
     fn one_scroll_tick_in_while_orbiting_does_not_slam_into_the_pivot() {
-        let mut app = grid_attached_test_app();
+        let mut app = test_app();
+        app.update();
         let camera = editor_camera(&mut app);
         // A close focus distance, the state F-focus leaves behind after framing a small object --
         // exactly when a fixed-size zoom step is most destructive.
@@ -1033,7 +1010,8 @@ mod tests {
     fn scrolling_up_zooms_the_orbit_camera_in_and_speeds_the_fly_camera_up() {
         // The two wheel bindings move their numbers opposite ways on purpose: scrolling up means
         // "more speed" but "less distance", both of which read as forward to the user.
-        let mut app = grid_attached_test_app();
+        let mut app = test_app();
+        app.update();
         let camera = editor_camera(&mut app);
         let distance_before = app.world().get::<OrbitFocus>(camera).unwrap().distance;
         let speed_before = fly_speed(&app, camera);
@@ -1138,45 +1116,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_grid_attached_camera_flies_with_the_editor_integrator() {
-        let mut app = grid_attached_test_app();
-        let camera = editor_camera(&mut app);
-        assert!(
-            !app.world()
-                .entity(camera)
-                .contains::<BigSpaceCameraController>(),
-            "the editor camera must not carry big_space's controller"
-        );
-        let position = |app: &App| {
-            ename_engine::spatial::position(app.world(), camera)
-                .unwrap()
-                .position
-        };
-        let before = position(&app);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyW);
-        for _ in 0..30 {
-            app.update();
-        }
-        let flown = position(&app).distance(before);
-        assert!(flown > 1.0, "30 frames of forward flight moved {flown} m");
-    }
-
     fn test_app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(bevy::input::InputPlugin)
-            .add_plugins(BigSpaceDefaultPlugins)
-            .add_plugins(BigSpacePlugin)
+            .add_plugins((TransformPlugin, SpatialPlugin))
             .add_plugins(EditorCameraPlugin {
                 settings: default(),
             })
-            .add_plugins(crate::big_space::EditorBigSpacePlugin)
             // Real-time headless `App::update()` calls run with a near-zero `Time::delta`,
             // which the flight integrator's smoothing formulas correctly read as "barely move
             // this frame" -- that's accurate integration, not a bug, but it makes a real-time
@@ -1199,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    fn holding_w_with_right_mouse_moves_the_detached_camera_forward() {
+    fn holding_w_with_right_mouse_moves_the_camera_forward() {
         let mut app = test_app();
         app.update();
         let camera = app
@@ -1224,7 +1171,6 @@ mod tests {
             moved.distance(start) > 0.01,
             "expected the camera to move forward, stayed at {moved:?}"
         );
-        assert!(!app.world().entity(camera).contains::<CellCoord>());
     }
 
     #[test]
@@ -1494,43 +1440,6 @@ mod tests {
     }
 
     #[test]
-    fn orbit_moves_the_camera_into_the_grid_its_pivot_is_in() {
-        // This `Grid` carries no `BigSpace` marker, so `sync_grid_attachment` never attaches the
-        // camera to it: at the start the pivot is in a grid and the camera is in none.
-        let mut app = test_app();
-        app.update();
-        let camera = editor_camera(&mut app);
-        let focus_entity = app.world().get::<OrbitFocus>(camera).unwrap().entity;
-
-        let grid_entity = app.world_mut().spawn(Grid::default()).id();
-        app.world_mut().entity_mut(focus_entity).insert((
-            CellCoord::new(2, 0, 0),
-            Transform::from_xyz(1.0, 0.0, 0.0),
-            ChildOf(grid_entity),
-        ));
-        assert!(!app.world().entity(camera).contains::<CellCoord>());
-
-        hold_orbit(&mut app);
-        for _ in 0..10 {
-            app.world_mut().write_message(MouseMotion {
-                delta: Vec2::new(3.0, 1.0),
-            });
-            app.update();
-        }
-
-        let pivot = spatial::position(app.world(), focus_entity).unwrap();
-        let placed = spatial::position(app.world(), camera).unwrap();
-        assert_eq!(placed.frame, Some(grid_entity));
-        let distance = placed.position.distance(pivot.position);
-        let focus_distance = f64::from(app.world().get::<OrbitFocus>(camera).unwrap().distance);
-        assert!(
-            (distance - focus_distance).abs() / focus_distance < 1e-3,
-            "expected the camera to orbit at distance {focus_distance} from {pivot:?}, got \
-             {distance} (camera at {placed:?})"
-        );
-    }
-
-    #[test]
     fn motion_from_before_an_orbit_drag_does_not_turn_the_camera() {
         let mut app = test_app();
         app.update();
@@ -1678,7 +1587,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_frames_an_entity_outside_every_grid() {
+    fn focus_frames_an_entity() {
         let mut app = test_app();
         app.update();
         let target = app
@@ -1689,27 +1598,44 @@ mod tests {
     }
 
     #[test]
-    fn focus_frames_a_part_of_something_in_a_far_cell() {
-        let mut app = grid_attached_test_app();
-        let grid = app
+    fn focus_frames_a_part_where_its_whole_is() {
+        let mut app = test_app();
+        app.update();
+        let ship = app
             .world_mut()
-            .query_filtered::<Entity, With<BigSpace>>()
-            .single(app.world())
-            .unwrap();
-        let ship = app.world_mut().spawn(Transform::default()).id();
-        let at = DVec3::new(250_000.0, 1500.0, -90_000.0);
-        spatial::place_in_frame(app.world_mut(), ship, Some(grid), at);
+            .spawn(Transform::from_xyz(200.0, 50.0, -90.0))
+            .id();
         let part = app
             .world_mut()
             .spawn((Transform::from_xyz(0.0, 3.0, 7.0), ChildOf(ship)))
             .id();
-        let expected = at + DVec3::new(0.0, 3.0, 7.0);
-        assert_focus_frames(&mut app, part, Some(grid), expected);
+        assert_focus_frames(&mut app, part, None, DVec3::new(200.0, 53.0, -83.0));
+    }
+
+    #[test]
+    fn focus_goes_by_the_pose_in_the_outermost_frame() {
+        // A backend whose outermost frame is a kilometre off from the one `position` answers in.
+        fn outermost(world: &mut World, entity: Entity) -> (Option<Entity>, DVec3, DQuat) {
+            let (frame, position, rotation) = (SpatialBackend::FLAT.root_frame_pose)(world, entity);
+            (frame, position + DVec3::X * 1000.0, rotation)
+        }
+        let mut app = test_app();
+        app.insert_resource(SpatialBackend {
+            root_frame_pose: outermost,
+            ..SpatialBackend::FLAT
+        });
+        app.update();
+        let target = app
+            .world_mut()
+            .spawn(Transform::from_xyz(5.0, 0.0, 0.0))
+            .id();
+        assert_focus_frames(&mut app, target, None, DVec3::new(1005.0, 0.0, 0.0));
     }
 
     #[test]
     fn focus_on_the_editor_camera_itself_does_nothing() {
-        let mut app = grid_attached_test_app();
+        let mut app = test_app();
+        app.update();
         let camera = editor_camera(&mut app);
         let before = frame_position(app.world(), camera).position;
         focus_on(app.world_mut(), camera);

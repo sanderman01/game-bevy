@@ -61,8 +61,9 @@ pub(crate) const GROUND_WAIT: Duration = Duration::from_secs(10);
 /// Rounds of settle and re-lift after the first lift, at most.
 const MAX_SETTLE_ROUNDS: u32 = 3;
 
-/// Registers `camera.look_at`, `camera.get_pose` and the system that finishes placements.
-pub(crate) struct CameraCommandsPlugin;
+/// Registers `camera.look_at`, `camera.get_pose` and the system that finishes placements. Part of
+/// [`EditorPlugins`](crate::EditorPlugins).
+pub struct CameraCommandsPlugin;
 
 impl Plugin for CameraCommandsPlugin {
     fn build(&self, app: &mut App) {

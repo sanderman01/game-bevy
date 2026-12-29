@@ -1,6 +1,7 @@
-//! The editor in a big_space world: its camera attaches to grids and competes for the floating
-//! origin, and gizmo drags survive a change of cell. Everything here uses only what `ename_editor`
-//! offers any add-on.
+//! `ename_editor` in a big_space world: its camera attaches to grids and competes for the floating
+//! origin, gizmo drags survive a change of cell, and the View menu gets the switches for both. An
+//! add-on beside the editor, as `ename_big_space` is beside the engine. See
+//! `docs/design/spatial-backend.md`.
 
 mod camera;
 mod grid_anchor;
@@ -8,8 +9,9 @@ mod grid_anchor;
 use bevy::prelude::*;
 use ename_engine::spatial::SpatialSystems;
 
-/// Adds grid support to the editor. Needs `EditorPlugins` and `BigSpacePlugin`.
-pub(crate) struct EditorBigSpacePlugin;
+/// Adds grid support to the editor. Needs [`EditorPlugins`](ename_editor::EditorPlugins) and an
+/// engine built with [`with_big_space`](ename_big_space::with_big_space).
+pub struct EditorBigSpacePlugin;
 
 impl Plugin for EditorBigSpacePlugin {
     fn build(&self, app: &mut App) {
@@ -22,7 +24,7 @@ impl Plugin for EditorBigSpacePlugin {
                 .run_if(resource_exists::<TransformGizmoState>),
         );
         #[cfg(feature = "big_space_debug")]
-        crate::ViewMenuAppExt::add_view_menu_switch(
+        ename_editor::ViewMenuAppExt::add_view_menu_switch(
             app,
             "overlay.grids",
             "Big Space Grid Gizmos",

@@ -151,12 +151,12 @@ fn open_stage_lists_loaded_children_in_their_parents_children() {
     assert!(
         children.contains(&marker_entity),
         "stage files carry only ChildOf, and Bevy loads them with relationship hooks skipped, so \
-         the parent's Children must be rebuilt on load -- big_space and the editor hierarchy walk it"
+         the parent's Children must be rebuilt on load -- propagation and the editor hierarchy walk it"
     );
 }
 
 /// Like [`write_fixture_stage`], but the root entity already carries a `Name` -- mirrors real
-/// content such as `start_stage.scn.ron`, whose root is a reused entity (big_space's `Grid`)
+/// content such as `start_stage.scn.ron`, whose root is a reused entity (a grid)
 /// with its own pre-existing name, which is exactly the shape that produced the "no entity named
 /// for the stage" bug report.
 fn write_fixture_stage_with_existing_name(dir: &std::path::Path, id: StageId, existing_name: &str) {

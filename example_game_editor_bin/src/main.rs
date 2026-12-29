@@ -24,6 +24,7 @@ fn main() -> AppExit {
         .add_plugins(example_game_lib::GamePlugins);
 
     app.add_plugins(ename_editor::EditorPlugins::default().with_viewpoints_file(viewpoints_path()));
+    app.add_plugins(ename_editor_big_space::EditorBigSpacePlugin);
     app.add_plugins(ename_remote::RemotePlugins);
 
     app.run()

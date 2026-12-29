@@ -11,7 +11,6 @@
 //! Based on the example at:
 //! <https://github.com/jakobhellermann/bevy-inspector-egui/blob/main/crates/bevy-inspector-egui/examples/integrations/egui_dock.rs>.
 
-mod big_space;
 mod camera;
 mod camera_commands;
 mod capture_sequence;
@@ -58,7 +57,8 @@ pub(crate) enum EditorSystems {
     EguiKeyFilter,
 }
 
-pub use camera::{EditorCamera, EditorCameraRelocating, EditorCameraSettings};
+pub use camera::{EditorCamera, EditorCameraPlugin, EditorCameraRelocating, EditorCameraSettings};
+pub use camera_commands::CameraCommandsPlugin;
 pub use menu::ViewMenuAppExt;
 pub use panels::{ActiveViewport, UiState};
 
@@ -108,7 +108,6 @@ impl PluginGroup for EditorPlugins {
             })
             .add(game_view::GameViewPlugin)
             .add(gizmo::GizmoPlugin)
-            .add(big_space::EditorBigSpacePlugin)
             .add(view_commands::ViewCommandsPlugin)
             .add(camera_commands::CameraCommandsPlugin)
             .add(viewpoints::ViewpointsPlugin {

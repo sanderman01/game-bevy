@@ -147,7 +147,7 @@ pub(super) fn tag_stage_membership_on_ready(
             // `Name`: every entity-addressing tool in this codebase (the editor's Hierarchy
             // panel, ename_mcp) keys off it, so the stage root must carry one to be discoverable
             // by the stage's name at all. This overwrites whatever `Name` the root already had
-            // (e.g. a reused content entity like big_space's `Grid`) -- nothing in this codebase
+            // (e.g. a reused content entity like a grid) -- nothing in this codebase
             // depends on such a pre-existing name surviving a load.
             .insert(Name::new(name))
             // Where `save_stage` and `open_stage_additive` find this stage again -- see
@@ -207,7 +207,7 @@ pub(super) struct RootSpawned;
 /// Bevy's world loading inserts components with relationship hooks skipped, because it expects a
 /// file to carry both halves of every relationship. Stage files deliberately carry only `ChildOf`
 /// (`DynamicWorldFormat` denies `Children`), so after a load no parent lists its children, and
-/// whatever walks `Children` -- big_space's transform propagation, the editor's Hierarchy -- skips
+/// whatever walks `Children` -- transform propagation, the editor's Hierarchy -- skips
 /// them. Re-inserting each `ChildOf` with hooks running rebuilds the parent's list. Children are
 /// relinked in entity order, which is spawn order, so siblings keep a stable order.
 pub(super) fn relink_loaded_children(

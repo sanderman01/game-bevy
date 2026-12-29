@@ -6,12 +6,11 @@ use ename_big_space::{
     BigSpace, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate, FrozenOrigin,
     GridFollowCamera, set_origin_frozen,
 };
+use ename_editor::{ActiveViewport, EditorCamera, EditorCameraRelocating, UiState, ViewMenuAppExt};
 use ename_engine::{
     debug_switch::{DebugSwitchAppExt, DebugSwitchSpec},
     stage::WorldLoaded,
 };
-
-use crate::{ActiveViewport, EditorCamera, EditorCameraRelocating, UiState, ViewMenuAppExt};
 
 /// Outranks the candidate a stage nominates (priority `0` by convention), so while the Scene View
 /// is shown, the world recenters around this camera rather than around whatever the stage picked.

@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use bevy::{reflect::GetPath, time::TimeUpdateStrategy};
-use ename_big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, Grid};
 use ename_engine::{
     camera::ground::{CameraGroundGuard, GroundAnswer, GroundProbeAppExt},
     command::{Caller, CommandPlugin, CommandScope, CommandWorldExt, JobId, JobStatus, Reply},
+    spatial::SpatialPlugin,
     wait::WaitPlugin,
 };
 use serde_json::{Value, json};
@@ -32,12 +32,11 @@ pub(crate) fn base_app() -> App {
     app.add_plugins((
         MinimalPlugins,
         bevy::input::InputPlugin,
-        BigSpaceDefaultPlugins,
-        BigSpacePlugin,
+        TransformPlugin,
+        SpatialPlugin,
         EditorCameraPlugin {
             settings: default(),
         },
-        crate::big_space::EditorBigSpacePlugin,
         CommandPlugin,
         WaitPlugin,
         CameraCommandsPlugin,
@@ -50,14 +49,8 @@ pub(crate) fn base_app() -> App {
     app
 }
 
-/// The editor camera attached to a root grid, as in the editor with a stage loaded.
+/// The app with its editor camera spawned.
 pub(crate) fn finish(mut app: App) -> App {
-    app.world_mut().spawn((
-        BigSpace::default(),
-        Grid::new(100.0, 0.0),
-        Transform::default(),
-        Name::new("stage"),
-    ));
     app.update();
     app.update();
     app
@@ -225,40 +218,13 @@ fn the_newest_placement_wins() {
     );
 }
 
-/// What closing a stage does to the editor camera: rescued off the grid, the grid and everything
-/// under it (the orbit pivot included) despawned. Then the stage opens again.
-fn reopen_stage(app: &mut App) {
-    let root = app
-        .world_mut()
-        .query_filtered::<Entity, With<BigSpace>>()
-        .single(app.world())
-        .unwrap();
-    app.world_mut().despawn(root);
-    app.update();
-    app.world_mut().spawn((
-        BigSpace::default(),
-        Grid::new(100.0, 0.0),
-        Transform::default(),
-        Name::new("stage"),
-    ));
-    app.update();
-    app.update();
-}
-
 #[test]
-fn placing_after_the_stage_is_reopened_moves_a_live_pivot() {
+fn placing_moves_the_orbit_pivot_and_replaces_a_despawned_one() {
     let mut app = app();
-    look_at(
-        &mut app,
-        json!({ "position": [10.0, 10.0, 10.0], "look_at": [10.0, 0.0, 0.0] }),
-    );
-    reopen_stage(&mut app);
     let camera = editor_camera(&mut app);
-    let (focus, _) = orbit_focus(app.world(), camera).unwrap();
-    assert!(
-        app.world().get_entity(focus).is_ok(),
-        "the pivot was replaced"
-    );
+    let (lost, _) = orbit_focus(app.world(), camera).unwrap();
+    app.world_mut().despawn(lost);
+    app.update();
 
     look_at(
         &mut app,
