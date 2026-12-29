@@ -30,6 +30,7 @@ pub mod save;
 // Desktop only: they write files, and video runs ffmpeg. See `docs/web.md`.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screenshot;
+pub mod spatial;
 pub mod stage;
 pub mod texture;
 pub mod time;
@@ -245,6 +246,7 @@ impl PluginGroup for EnginePlugins {
             // A member, so a target installs another backend with
             // `.set(StoragePlugin::with_backend(..))`.
             .add_after::<ApplicationPlugin>(storage)
+            .add(spatial::SpatialPlugin)
             .disable::<TransformPlugin>()
             .add_group(big_space_plugins())
             .add(big_space::BigSpacePlugin)
