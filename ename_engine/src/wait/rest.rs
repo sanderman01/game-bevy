@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::until::Check;
 use crate::{
-    bigspace::grid::absolute_position,
+    big_space::grid::absolute_position,
     command::{CommandError, EntityTarget},
 };
 

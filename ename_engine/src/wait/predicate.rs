@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::until::Check;
 use crate::{
-    bigspace::{
+    big_space::{
         CellCoord,
         grid::{PositionError, absolute_position, is_position_half},
     },
@@ -516,7 +516,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::bigspace::{CellCoord, Grid};
+    use crate::big_space::{CellCoord, Grid};
     use crate::{
         command::{
             Caller, CommandPlugin, CommandScope, CommandWorldExt, JobId, JobStatus, Jobs, Reply,

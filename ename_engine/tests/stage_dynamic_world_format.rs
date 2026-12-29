@@ -9,7 +9,7 @@ use bevy::{
     prelude::*,
     world_serialization::WorldSerializationPlugin,
 };
-use ename_engine::bigspace::FloatingOriginCandidate;
+use ename_engine::big_space::FloatingOriginCandidate;
 use ename_engine::stage::{DynamicWorldFormat, SourcePath, StageFormat};
 
 const FIXTURE_ROOT: &str = "ename_engine/tests/fixtures";
@@ -135,7 +135,7 @@ fn serialize_denies_the_floating_origin_but_keeps_the_candidate_that_earned_it()
          BigSpace::floating_origin outright: {text}"
     );
     assert!(
-        text.contains("ename_engine::bigspace::camera::FloatingOriginCandidate"),
+        text.contains("ename_engine::big_space::camera::FloatingOriginCandidate"),
         "candidacy is content and must survive the round trip: {text}"
     );
 }

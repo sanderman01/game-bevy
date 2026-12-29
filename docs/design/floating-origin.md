@@ -23,7 +23,7 @@ stage must not carry a decision that only the running app can make.
 ## Candidacy is content; election is engine
 
 A stage says which entities are *eligible* to be the origin, by carrying
-`ename_engine::bigspace::camera::FloatingOriginCandidate(i32)` — a priority, defaulting to `0`. The
+`ename_engine::big_space::camera::FloatingOriginCandidate(i32)` — a priority, defaulting to `0`. The
 example stage puts it on its `Main Camera`.
 
 Candidacy is deliberately a separate component rather than something `MainCamera` requires. The
@@ -31,7 +31,7 @@ origin belongs wherever the content author wants it: a vehicle the camera is mou
 reasonable a choice as the camera itself, and a `#[require]` on `MainCamera` would take that choice
 away.
 
-`ename_engine::bigspace::camera::elect_floating_origins` enforces the invariant. Each frame, for
+`ename_engine::big_space::camera::elect_floating_origins` enforces the invariant. Each frame, for
 every root `BigSpace`, it gives `FloatingOrigin` to the highest-priority grid-attached candidate
 whose ancestor chain tops out at that root, and takes it from everyone else. Zero candidates under a
 root means no origin, the same state a detached `GridFollowCamera` already produced. Ties break on
@@ -169,7 +169,7 @@ new, and its propagation starts only at a hierarchy root with a `Transform`, whi
 grid does not have. `physics::collider_grid_transform` propagates them itself before each step,
 composing from local `Transform`s componentwise, as avian does, except at grids, where it uses
 big_space's rule, the same one the follower camera is placed with
-(`bigspace::grid::translation_in_parent`): contents are placed through their cell, and a grid's scale
+(`big_space::grid::translation_in_parent`): contents are placed through their cell, and a grid's scale
 applies to the grid entity but not to its contents. (The camera composes the levels between grids
 as affines instead, as Bevy's propagation does, since it must land where it renders.) A vehicle
 whose body is a grid, with sub-grids below it, so gets every collider's offset through every cell

@@ -32,7 +32,7 @@ use bevy::{
     prelude::*,
 };
 use ename_engine::{
-    bigspace::grid::{self, PositionError},
+    big_space::grid::{self, PositionError},
     camera::{
         CameraDriver, Tracking, VirtualCamera,
         ground::{
@@ -939,7 +939,7 @@ fn reset_motion(world: &mut World, choice: CameraChoice, camera: Entity, focus: 
         CameraChoice::EditorCamera => reset_editor_camera_motion(world, camera, focus),
         CameraChoice::GameCamera => {
             if let Some(mut controller) =
-                world.get_mut::<ename_engine::bigspace::BigSpaceCameraController>(camera)
+                world.get_mut::<ename_engine::big_space::BigSpaceCameraController>(camera)
             {
                 ename_engine::camera::pose::reset_controller_motion(&mut controller);
             }

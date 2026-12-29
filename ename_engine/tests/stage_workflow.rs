@@ -10,7 +10,7 @@ use bevy::{
 };
 use big_space::plugin::BigSpaceDefaultPlugins;
 use big_space::prelude::CellCoord;
-use ename_engine::bigspace::{BigSpacePlugin, GridFollowCamera};
+use ename_engine::big_space::{BigSpacePlugin, GridFollowCamera};
 use ename_engine::stage::{
     AssetRoot, DynamicWorldFormat, SaveStageError, StageAppExt, StageId, StageMember, StageOpened,
     StagePlugin, StageSource, WorldUnloading, new_stage, open_stage, open_stage_additive,

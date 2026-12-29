@@ -193,7 +193,7 @@ impl Walk {
             entity: entity.to_bits(),
             name: name.as_str().to_owned(),
             depth,
-            position: ename_engine::bigspace::grid::absolute_position(world, entity)
+            position: ename_engine::big_space::grid::absolute_position(world, entity)
                 .ok()
                 .map(|found| {
                     found

@@ -42,7 +42,7 @@ use avian3d::prelude::{
 use bevy::{math::DVec3, prelude::*};
 
 use super::{GroundAnswer, GroundRay, GroundSurface, MAX_RAY_DISTANCE as RANGE, RayAnswer};
-use crate::bigspace::render_frame::{RenderFrame, RootGrids};
+use crate::big_space::render_frame::{RenderFrame, RootGrids};
 
 /// At most this many stacked solids are left one after another.
 const MAX_EXITS: usize = 8;

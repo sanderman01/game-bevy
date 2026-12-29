@@ -17,7 +17,7 @@ use bevy::{
     },
 };
 use ename_engine::{
-    bigspace::grid::{is_position_half, root_grid, set_absolute_position},
+    big_space::grid::{is_position_half, root_grid, set_absolute_position},
     command::{CommandError, EntityTarget, ResolvedType, TypeSet, resolve_type},
 };
 use serde::{Deserialize, Serialize};

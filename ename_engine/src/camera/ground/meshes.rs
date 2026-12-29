@@ -43,7 +43,7 @@ use super::{
     AskedMode, GroundAnswer, GroundRay, GroundSurface, MAX_RAY_DISTANCE as RANGE, ProbeKind,
     RayAnswer,
 };
-use crate::bigspace::render_frame::{RenderFrame, RootGrids};
+use crate::big_space::render_frame::{RenderFrame, RootGrids};
 
 /// What the probe keeps between calls.
 #[derive(Resource, Default)]

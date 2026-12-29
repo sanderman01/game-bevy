@@ -217,7 +217,7 @@ fn summary(
     EntitySummary {
         entity,
         name,
-        position: ename_engine::bigspace::grid::absolute_position(world, entity)
+        position: ename_engine::big_space::grid::absolute_position(world, entity)
             .ok()
             .map(|found| {
                 found

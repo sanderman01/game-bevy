@@ -10,7 +10,7 @@
 
 pub mod application;
 pub mod asset_info;
-pub mod bigspace;
+pub mod big_space;
 pub mod camera;
 pub mod capture;
 pub mod clock;
@@ -38,12 +38,12 @@ pub mod video;
 pub mod wait;
 mod wine;
 
+use ::big_space::plugin::BigSpaceDefaultPlugins;
 use application::{ApplicationPaths, ApplicationPlugin, OrganisationName, Paths, ProjectName};
 use bevy::{
     app::PluginGroupBuilder, asset::AssetPlugin, gltf::GltfPlugin, log::LogPlugin, prelude::*,
     transform::TransformPlugin,
 };
-use big_space::plugin::BigSpaceDefaultPlugins;
 use ename_asset_content::AssetContentPlugin;
 use std::path::PathBuf;
 
@@ -166,12 +166,12 @@ impl EnginePlugins {
 fn big_space_plugins() -> PluginGroupBuilder {
     BigSpaceDefaultPlugins
         .build()
-        .add_group(big_space::plugin::BigSpaceDebugPlugins::default())
+        .add_group(::big_space::plugin::BigSpaceDebugPlugins::default())
 }
 
 #[cfg(not(feature = "big_space_debug"))]
 fn big_space_plugins() -> PluginGroupBuilder {
-    use big_space::plugin::BigSpaceValidationPlugin;
+    use ::big_space::plugin::BigSpaceValidationPlugin;
 
     let group = BigSpaceDefaultPlugins.build();
     // big_space adds validation in every build with debug assertions.
@@ -247,7 +247,7 @@ impl PluginGroup for EnginePlugins {
             .add_after::<ApplicationPlugin>(storage)
             .disable::<TransformPlugin>()
             .add_group(big_space_plugins())
-            .add(bigspace::BigSpacePlugin)
+            .add(big_space::BigSpacePlugin)
             // After `DefaultPlugins`: its `finish` must follow the render plugin's.
             .add(texture::TextureLoadPlugin)
             .add(debug_switch::DebugSwitchPlugin)
@@ -300,11 +300,11 @@ mod tests {
         let group = engine_in(&std::env::temp_dir()).build();
         let debug = cfg!(feature = "big_space_debug");
         assert_eq!(
-            group.enabled::<big_space::plugin::BigSpaceValidationPlugin>(),
+            group.enabled::<::big_space::plugin::BigSpaceValidationPlugin>(),
             debug
         );
         assert_eq!(
-            group.contains::<big_space::prelude::CellHashingPlugin<()>>(),
+            group.contains::<::big_space::prelude::CellHashingPlugin<()>>(),
             debug
         );
     }

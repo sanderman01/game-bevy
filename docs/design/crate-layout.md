@@ -156,15 +156,15 @@ propagation with no compile error.
 ## Crossing crate boundaries
 
 An ordering constraint that crosses a crate boundary is a public `SystemSet` exported by the lower
-crate. `ename_engine::bigspace::GridSystems::Recentered` means "big_space has finished recentering
-and transforms have propagated"; `ename_engine::bigspace::GridCameraSystems::Apply` orders a
+crate. `ename_engine::big_space::GridSystems::Recentered` means "big_space has finished recentering
+and transforms have propagated"; `ename_engine::big_space::GridCameraSystems::Apply` orders a
 grid-attached camera's input-writing system before big_space's own `camera_controller` consumes
 it, so a layer above the engine never has to name that big_space system itself.
 
 A third-party type that crosses a boundary is re-exported by the crate that owns the dependency.
-`ename_engine::bigspace` re-exports the `big_space` `Grid` and `CellCoord` the editor needs, so
+`ename_engine::big_space` re-exports the `big_space` `Grid` and `CellCoord` the editor needs, so
 neither `ename_editor` nor `example_game_lib` depends on `big_space` itself. The cost this does not
-avoid is that `bigspace::grid` exposes `big_space::Grid` in its signatures, so every consumer of
+avoid is that `big_space::grid` exposes `big_space::Grid` in its signatures, so every consumer of
 `ename_engine` is pinned to the engine's `big_space` version. That is accepted deliberately for now.
 
 Functionality crosses to the side channel as commands, not as BRP methods. `editor.get_view` /

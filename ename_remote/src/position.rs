@@ -1,13 +1,13 @@
 //! Absolute world position, over the floating origin.
 //!
-//! The arithmetic is `ename_engine::bigspace::grid`'s; this module only speaks BRP.
+//! The arithmetic is `ename_engine::big_space::grid`'s; this module only speaks BRP.
 
 use bevy::{
     math::DVec3,
     prelude::*,
     remote::{BrpError, BrpResult, builtin_methods::parse_some, error_codes},
 };
-use ename_engine::bigspace::grid::{self, PositionError};
+use ename_engine::big_space::grid::{self, PositionError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

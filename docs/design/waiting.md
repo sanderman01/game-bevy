@@ -44,7 +44,7 @@ questions as job commands: "is the world quiet?" (`wait.settled`) and "has this 
    frame without the sidecar, so the sidecar's selector rules have an engine twin,
    `ename_engine::command::EntityTarget`: exactly one of the two, exact names, an ambiguous name is
    an error listing the candidates.
-8. **Absolute positions live in the engine** (`bigspace::grid::{absolute_position,
+8. **Absolute positions live in the engine** (`big_space::grid::{absolute_position,
    set_absolute_position}`), and `ename_remote` calls them. They compose a non-grid parent chain
    up to the grid child holding the `CellCoord`, so a camera parented to an airship reads and
    writes right; the write goes through the inverse of the parent's affine and never puts a

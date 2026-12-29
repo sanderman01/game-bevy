@@ -6,7 +6,7 @@ use bevy::{
     camera::visibility::RenderLayers, gizmos::transform_gizmo::TransformGizmoMeshMarker,
     picking::Pickable, prelude::*,
 };
-use ename_engine::bigspace::GridSystems;
+use ename_engine::big_space::GridSystems;
 
 use crate::{
     EditorSystems,

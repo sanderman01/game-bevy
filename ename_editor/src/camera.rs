@@ -9,8 +9,8 @@ use bevy::{
     prelude::*,
     transform::TransformSystems,
 };
-use ename_engine::bigspace::grid;
-use ename_engine::bigspace::{
+use ename_engine::big_space::grid;
+use ename_engine::big_space::{
     BigSpace, BigSpaceCameraController, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate,
     FrozenOrigin, Grid, GridCameraSystems, GridFollowCamera, Grids, root_frame_pose,
     set_origin_frozen,
@@ -1154,7 +1154,7 @@ fn follow_shown_view(
 mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
-    use ename_engine::bigspace::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord};
+    use ename_engine::big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord};
     use std::time::Duration;
 
     /// The app the real editor actually runs once a stage is loaded: a root `BigSpace` grid, so

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bevy::{reflect::GetPath, time::TimeUpdateStrategy};
 use ename_engine::{
-    bigspace::{BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, Grid},
+    big_space::{BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, Grid},
     camera::ground::{CameraGroundGuard, GroundAnswer, GroundProbeAppExt},
     command::{Caller, CommandPlugin, CommandScope, CommandWorldExt, JobId, JobStatus, Reply},
     wait::WaitPlugin,

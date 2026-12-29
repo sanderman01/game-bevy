@@ -23,7 +23,7 @@ use bevy::{
     world_serialization::{DynamicWorld, DynamicWorldRoot, WorldSerializationPlugin},
 };
 use ename_engine::{
-    bigspace::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid},
+    big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid},
     camera::MainCamera,
     stage::{
         AssetRoot, DynamicWorldFormat, StageFormat, StagePlugin, WorldUnloading, new_stage,

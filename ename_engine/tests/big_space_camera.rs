@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use big_space::plugin::BigSpaceDefaultPlugins;
 use big_space::prelude::{BigSpace, BigSpaceCameraController, CellCoord, FloatingOrigin, Grid};
-use ename_engine::bigspace::{
+use ename_engine::big_space::{
     BigSpacePlugin, FloatingOriginCandidate, FrozenOrigin, GridFollowCamera, root_frame_pose,
     set_origin_frozen,
 };

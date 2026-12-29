@@ -41,7 +41,7 @@ acting on it.
 ## Input is intent
 
 `ename_editor::camera` owns its own scene camera end to end: the Unreal-style key/mouse bindings
-and how they are applied, both. `ename_engine::bigspace::camera` no longer owns any binding or
+and how they are applied, both. `ename_engine::big_space::camera` no longer owns any binding or
 intent type; it owns only the generic mechanic of keeping an entity attached to the nearest
 big_space `Grid` (`GridFollowCamera`, `GridFollowPlugin`) and the `GridCameraSystems::Apply`
 ordering point that a layer above orders its own grid-attached input-writing system against, so it
@@ -151,7 +151,7 @@ A binary aunched straight from `target/` falls back to Bevy's executable-directo
   `panels.rs` and the transform gizmo drag.
   The [commands](design/commands.md) in `ename_engine::command` are not that layer: they expose
   functionality to the agent tools and a future console, and record nothing to undo.
-- `ename_engine::bigspace::grid` exposes `big_space::Grid` in its signatures, so every consumer is
+- `ename_engine::big_space::grid` exposes `big_space::Grid` in its signatures, so every consumer is
   pinned to the engine's `big_space` version. Accepted deliberately; newtype it if the engine is
   ever consumed outside this workspace.
 - The asset crates and `example_game_lib` have integration tests that run a headless `App`
