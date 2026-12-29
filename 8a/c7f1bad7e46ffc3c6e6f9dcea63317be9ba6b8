@@ -1,0 +1,42 @@
+ename_engine/src/camera/ground/meshes.rs
+  s_cb10b4789c7640::t_0a4a2d0b329857 46,77,307,332
+  s_cb10b4789c7640::t_096205291e7cae 16-18
+ename_engine/src/big_space/mod.rs
+  s_cb10b4789c7640::t_0a4a2d0b329857 11-12,30-31,44-47
+  s_cb10b4789c7640::t_6caba40e07e2f2 48
+ename_engine/src/spatial.rs
+  s_cb10b4789c7640::t_0a4a2d0b329857 7-10,15,19-20,25-26,148-198,437-444,446
+  s_cb10b4789c7640::t_096205291e7cae 445
+  s_cb10b4789c7640::t_2e25de958db04b 447
+ename_engine/src/camera/ground/colliders/tests.rs
+  s_cb10b4789c7640::t_7e4d8c970b7712 3-7,23-27,32,36,41,53-74,80,84,93,134,275-279,297,316,335,371,381
+  s_cb10b4789c7640::t_096205291e7cae 96,298-301
+ename_engine/src/camera/ground/meshes/tests.rs
+  s_cb10b4789c7640::t_7e4d8c970b7712 3-6,25,29,34,44,48-55,65,80-81,102-106,136,143,152
+  s_cb10b4789c7640::t_096205291e7cae 156
+ename_engine/src/big_space/render_frame.rs
+  s_cb10b4789c7640::t_0a4a2d0b329857 1,3,6-21,23-25
+ename_engine/src/camera/ground/mod.rs
+  s_cb10b4789c7640::t_096205291e7cae 27-28
+  s_cb10b4789c7640::t_7e4d8c970b7712 78
+ename_engine/src/camera/ground/colliders.rs
+  s_cb10b4789c7640::t_0a4a2d0b329857 3-7,45,50-51,56-60
+ename_engine/tests/ground_grid.rs
+  s_cb10b4789c7640::t_88a8fdf5525fed 1-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ac7f1bad7e46ffc3c6e6f9dcea63317be9ba6b8",
+  "prompts": {},
+  "sessions": {
+    "s_cb10b4789c7640": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c00bcfc6-da40-48e7-a385-6e774c451d2c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Alexander Verbeek <sanderman@gmail.com>"
+    }
+  }
+}
