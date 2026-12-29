@@ -42,10 +42,11 @@ the write path. The accepted cost: an id no longer matches what the editor's hie
 beside the same entity.
 
 **Positions cross the boundary as absolute double-precision metres.** Under big_space a position is
-a `CellCoord` plus a `Transform` relative to a floating origin that moves with the camera, so a bare
-`Transform.translation` is correct for one frame in one cell. The conversion happens engine-side in
-`game.position.get` / `.set`, not in the sidecar, because the write has to set both halves at once
-and finding the entity's grid means walking its ancestors.
+a `CellCoord` plus a `Transform` relative to a floating origin that moves with the camera, so a
+bare `Transform.translation` is correct for one frame in one cell. The conversion happens
+engine-side in `game.position.get` / `.set`, through the [spatial backend](spatial-backend.md), not
+in the sidecar, because the write has to set both halves at once and finding the entity's grid
+means walking its ancestors.
 
 **Freezing the world is an engine capability, not an agent one.** `TimeControl` -- the step
 countdown that sits alongside `Time<Virtual>`'s paused flag -- lives in `ename_engine::time`, and

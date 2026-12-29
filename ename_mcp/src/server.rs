@@ -303,7 +303,7 @@ pub struct EntityPosition {
     /// Absolute metres, x/y/z, Y up. The only one of these fields that names a fixed world
     /// point. Absent when the entity is under no grid and so has no world position.
     position: Option<[f64; 3]>,
-    /// The entity holding the grid `position` is expressed in.
+    /// The entity holding the grid `position` is expressed in. Absent in a game without grids.
     grid: Option<u64>,
     /// `CellCoord`: which grid cell the entity sits in. Absent when it has none, which counts
     /// as the grid's origin cell.
@@ -392,10 +392,12 @@ pub struct SpawnEntityParams {
     /// {}}.
     #[serde(default)]
     pub components: serde_json::Map<String, Value>,
-    /// Absolute metres. Placing the entity also parents it to the world grid.
+    /// Absolute metres. In a game with grids, placing the entity also parents it to the world
+    /// grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f64; 3]>,
-    /// Parent to attach to. Defaults to the world grid when `position` is given.
+    /// Parent to attach to. Defaults to the world grid, if there is one, when `position` is
+    /// given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<EntitySelector>,
     /// Refuse values that need fixing instead of fixing them.
@@ -594,8 +596,8 @@ impl GameServer {
     #[tool(
         description = "Read component values from one entity, by `name` or `entity`. Types may be \
                        short names (\"Transform\"); \"Transform.rotation\" reads one field. \
-                       Transform is relative to a grid cell; world_get_position gives the world \
-                       position.",
+                       In a game with grids Transform is relative to a grid cell; \
+                       world_get_position gives the world position.",
         meta = always_load()
     )]
     async fn world_get_components(
@@ -614,8 +616,8 @@ impl GameServer {
 
     #[tool(
         description = "Where an entity is: its absolute world position in metres, the grid that \
-                       position is measured in, and the CellCoord, Transform and GlobalTransform \
-                       it is computed from."
+                       position is measured in (absent in a game without grids), and the \
+                       CellCoord, Transform and GlobalTransform it is computed from."
     )]
     async fn world_get_position(
         &self,
@@ -894,8 +896,8 @@ impl GameServer {
 
     #[tool(
         description = "Move an entity to an absolute world position in metres. The only correct \
-                       way to place something: a raw Transform is relative to a grid cell and a \
-                       floating origin that both move.",
+                       way to place something in a game with grids: a raw Transform is relative \
+                       to a grid cell and a floating origin that both move.",
         meta = always_load()
     )]
     async fn world_set_position(

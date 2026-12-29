@@ -44,13 +44,14 @@ questions as job commands: "is the world quiet?" (`wait.settled`) and "has this 
    frame without the sidecar, so the sidecar's selector rules have an engine twin,
    `ename_engine::command::EntityTarget`: exactly one of the two, exact names, an ambiguous name is
    an error listing the candidates.
-8. **Absolute positions live in the engine** (`big_space::grid::{absolute_position,
-   set_absolute_position}`), and `ename_remote` calls them. They compose a non-grid parent chain
-   up to the grid child holding the `CellCoord`, so a camera parented to an airship reads and
+8. **Absolute positions live in the engine** (`ename_engine::spatial::{position, set_position}`),
+   and `ename_remote` calls them. In a flat world they compose `Transform`s up the parent chain.
+   On grids ([spatial backend](spatial-backend.md)) they compose a non-grid parent chain up to the
+   grid child holding the `CellCoord`, so a camera parented to an airship reads and
    writes right; the write goes through the inverse of the parent's affine and never puts a
    `CellCoord` under a non-grid parent. They stop at the nearest grid, correct while there is one
-   root grid. A raw `Transform.translation` predicate is wrong under big_space, so `component`
-   refuses it and `CellCoord`, pointing at `position`.
+   root grid. A raw `Transform.translation` predicate is wrong under big_space, so there `component`
+   refuses it and `CellCoord`, pointing at `position`. In a flat world it is allowed.
 9. **Timeouts are real seconds and fail the job** (default 30 s, at most 600). `not_settled` for a
    settle, `timed_out` for a condition, with the last observation in the message. A wait never
    succeeds on timeout, because the bug agents hit was a capture of an unsettled world.

@@ -29,8 +29,10 @@ acting on it.
   process, how a duration is written, and when a recording ends early.
 - [Performance sampling](design/perf-sampling.md). How frame, CPU and GPU time per camera are
   measured and attributed, how noise and machine load are reported, and the debug overlay with its Statistics pane.
-- [Floating origin](design/floating-origin.md). Who holds big_space's `FloatingOrigin`, and why the
-  engine elects it rather than the stage file naming it.
+- [Spatial backend](design/spatial-backend.md). How the core knows where things are without naming
+  big_space, and how a game opts in to grids.
+- [Floating origin](design/floating-origin.md). Who holds big_space's `FloatingOrigin`, and why
+  `ename_big_space` elects it rather than the stage file naming it.
 - [Input is intent](#input-is-intent)
 - [Debug overlays](#debug-overlays)
 - [Bevy dependencies](#bevy-dependencies)
@@ -41,21 +43,16 @@ acting on it.
 ## Input is intent
 
 `ename_editor::camera` owns its own scene camera end to end: the Unreal-style key/mouse bindings
-and how they are applied, both. `ename_engine::big_space::camera` no longer owns any binding or
-intent type; it owns only the generic mechanic of keeping an entity attached to the nearest
-big_space `Grid` (`GridFollowCamera`, `GridFollowPlugin`) and the `GridCameraSystems::Apply`
-ordering point that a layer above orders its own grid-attached input-writing system against, so it
-runs before big_space's `camera_controller` consumes the same frame's input. Two crates each
-half-knowing one key binding is what produced the W/E clash between the gizmo shortcuts and the
-fly camera; owning both halves in one crate is what fixed it.
+and how they are applied, both. Two crates each half-knowing one key binding is what produced the
+W/E clash between the gizmo shortcuts and the fly camera; owning both halves in one crate is what
+fixed it.
 
-`EditorCamera` is a `GridFollowCamera`, so it rides whichever grid is nearest while one exists, and
-flies free (a plain `Transform`, no `CellCoord`) when none does. `ename_editor::camera` picks
-between big_space's own grid-relative `camera_controller` and its own free-flight integrator each
-frame based on which is true, ordering the two apply systems in one `.chain()` so exactly one of
-them ever observes and clears that frame's intent. `fly_camera_active` in `ename_editor::camera` is
-the one place the W/E-claiming rule is written down. While the right mouse button is held the fly
-camera claims the keyboard and the gizmo's W/E/R/X shortcuts stand down.
+One integrator flies the camera in every world. It writes the camera's `Transform`; in a grid world
+`ename_editor_big_space` makes the camera a `GridFollowCamera`, so it rides whichever grid is
+nearest, and big_space moves it to the next cell as it does any other entity. `fly_camera_active`
+in `ename_editor::camera` is the one place the W/E-claiming rule is written down. While the right
+mouse button is held the fly camera claims the keyboard and the gizmo's W/E/R/X shortcuts stand
+down.
 
 ## Debug overlays
 
@@ -68,12 +65,12 @@ registered as debug switches such as `overlay.physics` (see
 plugin unconditionally and switching it at runtime beats a cargo feature: the question "is the
 collider where I think it is" comes up mid-session, and a feature answers it only after a rebuild.
 
-big_space's `BigSpaceDebugPlugins` and the `overlay.grids` switch come only with `ename_engine`'s
-`big_space_debug` feature, together with big_space's hierarchy validation, which `EnginePlugins`
-otherwise disables. Validation and the spatial hashing the grid gizmos need cost several
-milliseconds of main-thread time every frame, gizmos off or not, and a switch cannot remove a
-plugin's systems. Tests that build on `BigSpaceDefaultPlugins` directly still validate in any
-build with debug assertions.
+big_space's `BigSpaceDebugPlugins` and the `overlay.grids` switch come only with `ename_big_space`'s
+`debug` feature (`big_space_debug` on the editor crates), together with big_space's hierarchy
+validation, which `with_big_space` otherwise disables. Validation and the spatial hashing the grid
+gizmos need cost several milliseconds of main-thread time every frame, gizmos off or not, and a
+switch cannot remove a plugin's systems. Tests that build on `BigSpaceDefaultPlugins` directly still
+validate in any build with debug assertions.
 
 Switching them means writing `GizmoConfig::enabled` on the groups the two plugins draw through.
 avian has one group of its own, `PhysicsGizmos`, and that is the whole story there. big_space
@@ -151,9 +148,8 @@ A binary aunched straight from `target/` falls back to Bevy's executable-directo
   `panels.rs` and the transform gizmo drag.
   The [commands](design/commands.md) in `ename_engine::command` are not that layer: they expose
   functionality to the agent tools and a future console, and record nothing to undo.
-- `ename_engine::big_space::grid` exposes `big_space::Grid` in its signatures, so every consumer is
-  pinned to the engine's `big_space` version. Accepted deliberately; newtype it if the engine is
-  ever consumed outside this workspace.
+- `ename_big_space::grid` exposes `big_space::Grid` in its signatures, so every grid game is pinned
+  to that crate's `big_space` version. Accepted deliberately; a flat game is not affected.
 - The asset crates and `example_game_lib` have integration tests that run a headless `App`
   (`ename_asset_alias/tests/alias_reader.rs` and `alias_scan.rs`,
   `ename_asset_content/tests/alias_source.rs`,
@@ -167,8 +163,8 @@ A binary aunched straight from `target/` falls back to Bevy's executable-directo
   sits outside the tree `alias_scan.rs` walks. Nothing that needs a renderer or a window is covered:
   `ename_editor` still has no tests, and `StagePlugin`'s own tests (`ename_engine/tests/stage_*.rs`)
   are headless, needing no window either. A harness for a windowed/rendering test needs
-  `MinimalPlugins` plus `BigSpaceDefaultPlugins`, because transform propagation comes from
-  big_space and this project disables Bevy's `TransformPlugin`.
+  `MinimalPlugins` plus the world's transform propagation: Bevy's `TransformPlugin`, or
+  `BigSpaceDefaultPlugins` in a grid world.
 - `GameState::{Loading, Stage, Play}` all live in one `App` with the editor resident. The moment
   `Play` mutates the world, entering and leaving play will destroy authored state.
 - Frame pacing for input lag (`bevy_framepace`) was a commented-out plugin line before the refactor

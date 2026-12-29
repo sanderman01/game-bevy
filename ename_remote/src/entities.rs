@@ -91,7 +91,7 @@ struct NameCount {
 pub(crate) struct EntitySummary {
     entity: Entity,
     name: Option<String>,
-    /// Metres, absolute, rounded to millimetres. Absent when the entity is not under a grid.
+    /// Metres, absolute, rounded to millimetres. Absent when the entity has no world position.
     position: Option<[f64; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<Entity>,

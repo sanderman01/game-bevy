@@ -7,9 +7,10 @@ The long-form analysis behind this is in `scratch/crate-structure-review.md`.
 ## Naming
 
 Project codename is `ename`. Every engine-side crate is prefixed with it: `ename_engine`,
-`ename_application`, `ename_filesystem_cache`, `ename_asset_vfs`, `ename_asset_alias`, `ename_asset_package`,
-`ename_asset_content`, `ename_storage`, `ename_editor`, `ename_remote`, `ename_mcp`, `ename_xtask`. Bare names like `engine` and `editor` collide with anything and
-resolve independently once there is more than one workspace.
+`ename_application`, `ename_filesystem_cache`, `ename_asset_vfs`, `ename_asset_alias`,
+`ename_asset_package`, `ename_asset_content`, `ename_storage`, `ename_big_space`, `ename_editor`,
+`ename_editor_big_space`, `ename_remote`, `ename_mcp`, `ename_xtask`. Bare names like `engine` and
+`editor` collide with anything and resolve independently once there is more than one workspace.
 
 `example_` crates are the exception: these are demo crates showing how a game project consumes
 the engine crates, not part of the engine itself, so they take the `example_` prefix instead.
@@ -21,14 +22,17 @@ lists both prefixes.
 ## Layer graph
 
 ```
-example_game_bin (bin)        -> ename_engine, example_game_lib
-example_game_editor_bin (bin) -> ename_engine, example_game_lib, ename_editor, ename_remote
+example_game_bin (bin)        -> ename_engine, ename_big_space, example_game_lib
+example_game_editor_bin (bin) -> ename_engine, ename_big_space, example_game_lib, ename_editor,
+                                 ename_editor_big_space, ename_remote
 ename_remote                  -> ename_engine
 example_game_lib              -> ename_engine
+ename_editor_big_space        -> ename_editor, ename_big_space, ename_engine
 ename_editor                  -> ename_engine
+ename_big_space               -> ename_engine, avian3d, big_space
 ename_engine                  -> ename_application, ename_asset_alias, ename_asset_content,
-                                 ename_filesystem_cache, ename_storage, bevy, avian3d, big_space,
-                                 serde, schemars, texpresso
+                                 ename_filesystem_cache, ename_storage, bevy, avian3d, serde,
+                                 schemars, texpresso
 ename_application             -> dirs, thiserror   (no first-party deps, no bevy)
 ename_filesystem_cache        -> ename_application, blake3, bytemuck, tracing   (no bevy)
 ename_storage                 -> futures-lite, thiserror, tracing   (no first-party deps)
@@ -118,9 +122,9 @@ it by name.
 `ename_engine` depends on `ename_asset_content`. That is new, and it is the one place a lower
 crate's constraint reaches upward. `App::register_asset_source` fills a resource that `AssetPlugin`
 turns into live sources exactly once, when it builds, so the alias source has to be registered
-before then. `EnginePlugins` already owns `DefaultPlugins` for the same class of reason it owns
-`.disable::<TransformPlugin>()`, so it owns this too, and `add_before::<AssetPlugin>` makes the
-ordering structural rather than a rule in `main.rs` that every future target has to remember.
+before then. `EnginePlugins` already owns `DefaultPlugins`, so it owns this too, and
+`add_before::<AssetPlugin>` makes the ordering structural rather than a rule in `main.rs` that
+every future target has to remember.
 
 `scripts/check-layers.sh` enforces this in CI. It is a build failure, not a habit. It reads
 `cargo tree` with default features on, so a dependency added behind a default feature fails the
@@ -147,25 +151,31 @@ Each crate exports a `Plugin` or a `PluginGroup`. The binary adds them. Which mo
 target is a property of the target. A shipping build does not contain the editor at all, rather
 than containing it behind a runtime check.
 
+The two big_space crates are add-ons beside the crates they extend, for the same reason: whether a
+game's world is made of grids is a property of the target. `ename_engine`, `ename_editor` and
+`ename_remote` never name them, and the layer check keeps big_space out of their trees. See
+[spatial backend](spatial-backend.md).
+
 `EnginePlugins` owns `DefaultPlugins` and exposes the window through `with_window`. It has to own
-it. The engine must call `.disable::<TransformPlugin>()` because big_space supplies propagation,
-and a `PluginGroup` cannot disable a plugin belonging to a different group. If the binary owned
-`DefaultPlugins`, every target would have to remember that call, and forgetting it gives double
-propagation with no compile error.
+it: which of Bevy's plugins run, and how, is the engine's decision, and a `PluginGroup` cannot
+change a plugin belonging to a different group. If the binary owned `DefaultPlugins`, every target
+would have to repeat those choices. `with_big_space` wraps the group for the same reason: big_space
+supplies transform propagation, so it has to disable Bevy's `TransformPlugin` in the group that
+holds it.
 
 ## Crossing crate boundaries
 
 An ordering constraint that crosses a crate boundary is a public `SystemSet` exported by the lower
-crate. `ename_engine::big_space::GridSystems::Recentered` means "big_space has finished recentering
-and transforms have propagated"; `ename_engine::big_space::GridCameraSystems::Apply` orders a
-grid-attached camera's input-writing system before big_space's own `camera_controller` consumes
-it, so a layer above the engine never has to name that big_space system itself.
+crate. `ename_engine::spatial::SpatialSystems::Attach` means "a backend parents entities to their
+frame here", and `Settled` that transforms have propagated and entities have moved between frames.
+The editor flies its camera after the first and never names the system in the grid crate that
+attaches it.
 
 A third-party type that crosses a boundary is re-exported by the crate that owns the dependency.
-`ename_engine::big_space` re-exports the `big_space` `Grid` and `CellCoord` the editor needs, so
-neither `ename_editor` nor `example_game_lib` depends on `big_space` itself. The cost this does not
-avoid is that `big_space::grid` exposes `big_space::Grid` in its signatures, so every consumer of
-`ename_engine` is pinned to the engine's `big_space` version. That is accepted deliberately for now.
+`ename_big_space` re-exports the `big_space` types a game needs (`Grid`, `CellCoord`, `BigSpace`),
+so neither a game nor `ename_editor_big_space` depends on `big_space` itself. The cost this does
+not avoid is that `ename_big_space::grid` exposes `big_space::Grid` in its signatures, so every grid
+game is pinned to that crate's `big_space` version. That is accepted deliberately for now.
 
 Functionality crosses to the side channel as commands, not as BRP methods. `editor.get_view` /
 `editor.set_view` read the dock, which is private to `ename_editor`, so the editor registers them

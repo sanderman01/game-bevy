@@ -214,7 +214,7 @@ cannot become a crate that ships by accident.
 | `world_query` | Find entities by name substring, component, or parent. `matched_types` says what a component filter matched. |
 | `world_list_components` | The component types on one or more entities, without their values; `not_reflected` lists the ones only removal can touch. |
 | `world_get_components` | The values of named components on one entity, by short name; `Type.field` reads one field. |
-| `world_get_position` | Where an entity is: absolute metres, its grid, and the `CellCoord`, `Transform` and `GlobalTransform` behind them. |
+| `world_get_position` | Where an entity is: absolute metres, its grid if it has one, and the `CellCoord`, `Transform` and `GlobalTransform` behind them. |
 | `registry_schema` | How to write a type: a one-line wire shape and an example value the game reads back. |
 | `world_spawn_entity` | Create an entity with a name, components and a position. |
 | `world_despawn_entity` | Delete an entity and its children. |
@@ -304,24 +304,26 @@ off. Anything else fails, naming the deepest failing field, its shape and an exa
 `` `DirectionalLight` is invalid at `shadow_depth_bias`: invalid type: string "abc", expected f32.
 Expected: a number. Example: 0.0 ``.
 
-**Reading a component means naming it.** `world_get_components` takes the types to read, since
-an entity dumped whole costs more context than it pays back. `"Transform.rotation"` reads one
-field, with the path syntax `world_mutate_component` uses. A value over 8 KB comes back as its
-size and field names, to read by path. A type the entity does not have comes back under
-`absent`; one that cannot be read (not reflected, or an asset handle) under `unreadable` with the
-reason. `Transform` is relative to a grid cell; `world_get_position` gives the world position.
+**Reading a component means naming it.** `world_get_components` takes the types to read, since an
+entity dumped whole costs more context than it pays back. `"Transform.rotation"` reads one field,
+with the path syntax `world_mutate_component` uses. A value over 8 KB comes back as its size and
+field names, to read by path. A type the entity does not have comes back under `absent`; one that
+cannot be read (not reflected, or an asset handle) under `unreadable` with the reason. In a game
+with grids `Transform` is relative to a grid cell; `world_get_position` gives the world position.
 
 **Immutable components are replaced whole.** avian's `RigidBody` is immutable: setting a field
 fails with `immutable_component`, and `world_mutate_component` with an empty `path` replaces the
 whole value.
 
-**Positions are absolute metres, Y up.** Under big_space a position is a grid cell plus a
-`Transform` offset from an origin that moves with the camera, so a raw `Transform.translation`
-means a different world point from one frame to the next. `world_mutate_component` refuses to
-write `Transform.translation` or `CellCoord` and points at `world_set_position` instead.
-`world_get_position` is the read side: it returns the absolute metres, the grid entity that frame
-belongs to, and the three components underneath, so a `Transform` that looks wrong can be checked
-against the position it actually produces.
+**Positions are absolute metres, Y up.** In a game with big_space grids a position is a grid cell
+plus a `Transform` offset from an origin that moves with the camera, so a raw
+`Transform.translation` means a different world point from one frame to the next.
+`world_mutate_component` refuses to write `Transform.translation` or `CellCoord` and points at
+`world_set_position` instead. `world_get_position` is the read side: it returns the absolute
+metres, the grid entity that frame belongs to, and the three components underneath, so a
+`Transform` that looks wrong can be checked against the position it actually produces. A game
+without grids has plain `Transform`s: `grid` and `cell` are absent there, and
+`Transform.translation` may be written and compared directly.
 
 ## Noticing a restart
 
@@ -459,12 +461,13 @@ hold the wait for 30 s.
 Types are full paths or a unique short name. `Transform.translation` (also as `#0`), a whole
 `Transform` compared by value, and `CellCoord` are refused, as `world_mutate_component` refuses
 them; use `position`. A whole `Transform` may still be watched with `exists`, `absent` or
-`changed`. `value: null` is a value, matching an `Option` field that is `None`. `hold_frames`
-makes a predicate hold for that many frames. The result carries what met it under `met`, plus
-`frames`, `seconds`, `virtual_seconds`, `frame` and `paused`. Failures name their kind:
-`timed_out` (with the last value), `entity_not_found`, `entity_gone`, `ambiguous_entity`,
-`component_absent`, `not_registered`, `bad_path`, `not_comparable`, `not_on_grid`,
-`level_not_captured`, `invalid_params`, `world_paused`.
+`changed`. A game without grids refuses none of these. `value: null` is a value, matching an
+`Option` field that is `None`. `hold_frames` makes a predicate hold for that many frames. The
+result carries what met it under `met`, plus `frames`, `seconds`, `virtual_seconds`, `frame` and
+`paused`. Failures name their kind: `timed_out` (with the last value), `entity_not_found`,
+`entity_gone`, `ambiguous_entity`, `component_absent`, `not_registered`, `bad_path`,
+`not_comparable`, `not_on_grid`, `no_transform`, `level_not_captured`, `invalid_params`,
+`world_paused`.
 
 **The paused world.** Frames keep running while time is paused, so `frames`, `log` and
 `wait_settled` progress in a paused world. A condition that needs virtual time fails
@@ -1151,13 +1154,13 @@ file, wait for the reload's log line before listing: the file watcher runs after
 ## Debug switches
 
 A debug switch is a named toggle or mode for debugging, performance analysis or modding:
-`overlay.physics`, `overlay.grids` (only with the `big_space_debug` feature, below),
+`overlay.physics`, `overlay.grids` (only on grids, with the `big_space_debug` feature, below),
 `overlay.debug` (the debug overlay, see "Measuring
 performance"), `camera.freeze_origin`, `diagnostics.log`, and whatever a game crate registers. Set them by name; never with ydotool, a key press or `world_mutate_resources`.
 
 big_space's per-frame hierarchy validation and the `overlay.grids` gizmos cost main-thread time,
 so they are built only with the `big_space_debug` feature: `game_start {"features":
-["big_space_debug"]}` for the editor, or `cargo dev-test --features ename_engine/big_space_debug`.
+["big_space_debug"]}` for the editor, or `cargo dev-test --features ename_big_space/debug`.
 Validation reports a broken grid hierarchy as an error in the log.
 
 - `debug_list` returns every switch with its `category`, `value`, `allowed` values,

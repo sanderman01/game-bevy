@@ -15,7 +15,8 @@ pipeline inside it, picking the integrations for you:
 - Asset naming, referencing, and packaging
 - Stage loading (scenes/worlds)
 - A BRP socket and an MCP sidecar, so a coding agent can inspect and drive the running game
-- `big_space` floating origin and `avian3d` physics integration
+- `avian3d` physics integration
+- Optional `big_space` grids for worlds larger than `f32` holds, in crates of their own
 
 A game project depends on the crates it wants and starts writing gameplay.
 
@@ -50,8 +51,10 @@ Requires bevy = "0.20".
 | `example_game_bin` | Minimal example binary: engine plus game, no editor or agent tooling. |
 | `example_game_editor_bin` | Example binary with the editor and agent tooling linked in. |
 | `example_game_lib` | Where game-specific gameplay code goes. |
-| `ename_engine` | Core runtime layer: camera rig, `big_space` floating origin, Avian physics glue, input, time control, log capture, stage loading, save sections, screenshots and video, performance sampling, command registry. |
+| `ename_engine` | Core runtime layer: camera rig, Avian physics glue, input, time control, log capture, stage loading, save sections, screenshots and video, performance sampling, command registry. |
 | `ename_editor` | egui editor: dock layout, `Window` menu windows (hierarchy, inspector, resources, assets, console), selection, viewport, gizmos. Game-agnostic. |
+| `ename_big_space` | Optional. The engine in a `big_space` world: nested grids, floating origin, grid-aware physics. |
+| `ename_editor_big_space` | Optional. The editor in a `big_space` world. |
 | `ename_application` | Where a game keeps its per-user files: persistent data and cache directories per OS. |
 | `ename_asset_vfs` | Reading the asset tree as a filesystem, with `.zip` and `.tar` archives mounted as directories. |
 | `ename_asset_alias` | Addressing an asset by name. `asset_server.load("alias://core::airship")` instead of a path. |

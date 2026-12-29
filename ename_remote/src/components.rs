@@ -479,7 +479,7 @@ struct SpawnParams {
     components: Map<String, Value>,
     #[serde(default)]
     parent: Option<EntityTarget>,
-    /// Absolute metres. Without `parent`, the entity hangs under the root grid.
+    /// Absolute metres. Without `parent`, the entity hangs under the root grid, if there is one.
     #[serde(default)]
     position: Option<[f64; 3]>,
     #[serde(default)]

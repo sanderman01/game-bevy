@@ -1,6 +1,7 @@
 # Floating origin
 
-Who holds big_space's `FloatingOrigin`, and why the engine decides it rather than the scene file.
+Who holds big_space's `FloatingOrigin`, and why `ename_big_space` decides it rather than the scene
+file. It applies to games on grids only; see [spatial backend](spatial-backend.md).
 
 ## The constraint
 
@@ -16,14 +17,14 @@ depends on who is looking, and that differs per binary: `example_game_bin` wants
 camera, `example_game_editor_bin` wants `EditorCamera`. Both binaries load the same
 `assets/examples/examples-stage/stage.scn.ron`, so the file cannot answer the question.
 
-A stage therefore never stores `FloatingOrigin`. `DynamicWorldFormat::serialize` denies the
-component outright, for the same reason it already denies `Children` and `VisibilityClass`: a saved
-stage must not carry a decision that only the running app can make.
+A stage therefore never stores `FloatingOrigin`. `BigSpacePlugin` denies the component outright
+(`deny_stage_component`), for the same reason the stage format denies `Children` and
+`VisibilityClass`: a saved stage must not carry a decision that only the running app can make.
 
-## Candidacy is content; election is engine
+## Candidacy is content; election is code
 
 A stage says which entities are *eligible* to be the origin, by carrying
-`ename_engine::big_space::camera::FloatingOriginCandidate(i32)` — a priority, defaulting to `0`. The
+`ename_big_space::camera::FloatingOriginCandidate(i32)` — a priority, defaulting to `0`. The
 example stage puts it on its `Main Camera`.
 
 Candidacy is deliberately a separate component rather than something `MainCamera` requires. The
@@ -31,7 +32,7 @@ origin belongs wherever the content author wants it: a vehicle the camera is mou
 reasonable a choice as the camera itself, and a `#[require]` on `MainCamera` would take that choice
 away.
 
-`ename_engine::big_space::camera::elect_floating_origins` enforces the invariant. Each frame, for
+`ename_big_space::camera::elect_floating_origins` enforces the invariant. Each frame, for
 every root `BigSpace`, it gives `FloatingOrigin` to the highest-priority grid-attached candidate
 whose ancestor chain tops out at that root, and takes it from everyone else. Zero candidates under a
 root means no origin, the same state a detached `GridFollowCamera` already produced. Ties break on
@@ -51,8 +52,8 @@ world around the origin, such as terrain LOD. Switching back raises it again. A 
 anchor copied the camera's priority, so the editor ranks it along with the camera. Play-in-editor,
 when it lands, can reuse the same switch.
 
-That rule lives in `ename_editor` because the editor owns the mode. The engine knows only "highest
-priority wins" and never learns what play-in-editor means — the same split that
+That rule lives in `ename_editor_big_space`, because the editor owns the mode. `ename_big_space`
+knows only "highest priority wins" and never learns what play-in-editor means — the same split that
 [input is intent](../design.md#input-is-intent) settled for key bindings, for the same reason: a
 rule half-known by two crates is the shape that produced the W/E clash.
 
@@ -73,10 +74,9 @@ camera outranks the frozen anchor, because the editor lowers the anchor's priori
 
 ## Ordering
 
-The election runs in `PostUpdate`, immediately after `sync_grid_attachment` and before
-`GridCameraSystems::Apply`. That placement already puts it ahead of `find_floating_origin`, which
-big_space schedules inside `TransformSystems::Propagate`, after `camera_controller`, which
-`GridCameraSystems::Apply` is ordered before.
+The election runs in `PostUpdate`, in `SpatialSystems::Attach`, immediately after
+`sync_grid_attachment`. That set is before `TransformSystems::Propagate`, in which big_space
+schedules `find_floating_origin`.
 
 `sync_grid_attachment` attaches through deferred `Commands`, so the election has to see those
 commands applied or it reads the previous frame's `ChildOf`/`CellCoord` and a stage load costs a
@@ -112,14 +112,14 @@ root; the roots' `Transform`s only rank them, by distance from that position, an
 camera stays on its current grid.
 
 Keeping root-frame coordinates is right for a hot reload, which respawns the same stage, and wrong
-for opening a different one: stages do not share a frame. So the engine triggers `StageOpened`
-when a stage is deliberately opened (the first spawn after `open_stage` or `open_stage_additive`,
-or `new_stage`), never on a hot reload, and says whether it replaced every other stage. The editor
+for opening a different one: stages do not share a frame. So the engine triggers `StageOpened` when
+a stage is deliberately opened (the first spawn after `open_stage` or `open_stage_additive`, or
+`new_stage`), never on a hot reload, and says whether it replaced every other stage. The editor
 owns the policy: on an open that replaced the others it places `EditorCamera` at the new stage's
 `MainCamera` (by `MainCameraFilter`, as the Game View picks it), in the root grid's frame through
-`root_frame_pose` (absolute, parentless, for a stage without a grid), or at its default start pose
-in the stage's root grid when there is none, then resets its motion and puts the orbit pivot the
-default distance ahead. An additive open keeps the camera where it is.
+`spatial::root_frame_pose` (absolute, parentless, for a stage without a grid), or at its default
+start pose in the stage's root grid when there is none, then resets its motion and puts the orbit
+pivot the default distance ahead. An additive open keeps the camera where it is.
 
 A game can also fill the world itself, outside any stage, so no stage save can write that content.
 `open_stage` and `new_stage` first call `unload_world`, which triggers `WorldUnloading` and applies
@@ -149,19 +149,19 @@ announcement; and with watching off, a reopened edited file keeps the old copy u
 ## Physics in a recentering world
 
 avian works in floating-origin-relative coordinates: `Position` is copied from `GlobalTransform`
-before each step (`transform_to_position`) and the engine writes it back into the grid-relative
-`Transform` after (`physics::grid_writeback`), as an offset, so a body that big_space moved to
-another cell keeps its cell. The offset and the rotation are turned into the parent grid's axes;
-a body under a non-grid parent is placed in that parent's frame, as avian does. Static bodies are
-never written back: physics does not move them, so their `Transform` stays the source of truth and
-`transform_to_position` carries each change of their `GlobalTransform` (spawn, a `Transform` edit,
-an origin shift, a parent moved) into `Position` once. avian's own propagation before the step is off because it ignores
-`CellCoord`; `physics::grid_propagate` replaces it, recomputing `GlobalTransform` from
-`Grid::global_transform` for bodies and colliders directly under a grid. big_space only
-propagates in `PostUpdate`, so without that a frame's second fixed tick would start every moving
-body from last frame's pose. An origin shift lands in `PostUpdate` too, and the first tick after it
-moves every `Position` into the new frame at once. A nested grid that moves within a frame is the
-known gap: its bodies get last frame's grid pose until the next propagation.
+before each step (`transform_to_position`) and `ename_big_space` writes it back into the
+grid-relative `Transform` after (`physics::grid_writeback`), as an offset, so a body that big_space
+moved to another cell keeps its cell. The offset and the rotation are turned into the parent grid's
+axes; a body under a non-grid parent is placed in that parent's frame, as avian does. Static bodies
+are never written back: physics does not move them, so their `Transform` stays the source of truth
+and `transform_to_position` carries each change of their `GlobalTransform` (spawn, a `Transform`
+edit, an origin shift, a parent moved) into `Position` once. avian's own propagation before the
+step is off because it ignores `CellCoord`; `physics::grid_propagate` replaces it, recomputing
+`GlobalTransform` from `Grid::global_transform` for bodies and colliders directly under a grid.
+big_space only propagates in `PostUpdate`, so without that a frame's second fixed tick would start
+every moving body from last frame's pose. An origin shift lands in `PostUpdate` too, and the first
+tick after it moves every `Position` into the new frame at once. A nested grid that moves within a
+frame is the known gap: its bodies get last frame's grid pose until the next propagation.
 
 Collider-to-body transforms (`ColliderTransform`) have the same problem twice over. avian seeds
 them from `GlobalTransform`s on every `ColliderOf` insert, which is cell-less or stale for anything
