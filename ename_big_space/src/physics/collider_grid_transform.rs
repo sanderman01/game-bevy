@@ -19,8 +19,8 @@
 //! scale). Scale accumulates top-down, as avian's does, so the two agree bit for bit wherever
 //! avian also runs. A missing `Transform` is the identity.
 //!
-//! Grids follow big_space's rule, the same one `big_space::camera` places followers with
-//! (`big_space::grid::translation_in_parent`): an entity directly in a grid is
+//! Grids follow big_space's rule, the same one `crate::camera` places followers with
+//! (`crate::grid::translation_in_parent`): an entity directly in a grid is
 //! placed through its cell, and a grid's scale applies to the grid entity itself but never to its
 //! contents. So the owning body is kept across grid boundaries: a vehicle whose body is a grid,
 //! with sub-grids and cell-placed holders below it, gets every collider's offset through every
@@ -45,7 +45,7 @@ use avian3d::prelude::{ColliderOf, ColliderTransform, RigidBody};
 use bevy::{ecs::query::QueryData, prelude::*};
 use big_space::prelude::{CellCoord, Grid};
 
-use crate::big_space::grid::translation_in_parent;
+use crate::grid::translation_in_parent;
 
 /// On every ancestor of a collider, grids included (a body can be a grid, with grids below it),
 /// so the propagation can start at a changed ancestor and walk down to colliders only. Kept

@@ -8,7 +8,9 @@ use bevy::{
 };
 
 use super::{CellCoord, Grid, camera::root_frame_pose};
-use crate::spatial::{FramePosition, PositionError, SpatialBackend, set_parent, write_translation};
+use ename_engine::spatial::{
+    FramePosition, PositionError, SpatialBackend, set_parent, write_translation,
+};
 
 /// Positions as a `CellCoord` plus a `Transform` under a `Grid`. A position's frame is the entity
 /// holding the nearest grid at or above it.
@@ -290,7 +292,7 @@ fn grid_frame(world: &World, entity: Entity) -> Result<GridFrame, PositionError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spatial;
+    use ename_engine::spatial;
 
     fn world_with_grid() -> (World, Entity) {
         let mut world = World::new();

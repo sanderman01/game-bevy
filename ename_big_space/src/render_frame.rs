@@ -1,9 +1,9 @@
-//! Publishes the frame big_space draws in, for [`spatial`](crate::spatial).
+//! Publishes the frame big_space draws in, for [`spatial`](ename_engine::spatial).
 
 use bevy::prelude::*;
 use big_space::prelude::{BigSpace, Grid};
 
-use crate::spatial::{CurrentRenderFrame, RenderFrame};
+use ename_engine::spatial::{CurrentRenderFrame, RenderFrame};
 
 /// The one root grid's frame as of this frame's propagation, its floating origin's cell and the
 /// transform from that cell to render space; `None` with zero or several root grids.

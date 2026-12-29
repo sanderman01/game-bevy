@@ -11,7 +11,9 @@ use bevy::{
 };
 use big_space::prelude::{BigSpace, BigSpaceDefaultPlugins, CellCoord, FloatingOrigin, Grid};
 
-use super::{PhysicsIntegrationPlugin, grid_propagate::propagate_grid_bodies};
+use ename_engine::physics::PhysicsIntegrationPlugin;
+
+use super::{GridPhysicsPlugin, grid_propagate::propagate_grid_bodies};
 
 const SPEED: f32 = 3.0;
 
@@ -27,6 +29,7 @@ fn lag(with_propagation: bool) -> f32 {
         AssetPlugin::default(),
         MeshPlugin,
         PhysicsIntegrationPlugin,
+        GridPhysicsPlugin,
     ))
     .insert_resource(Gravity(Vec3::ZERO))
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(

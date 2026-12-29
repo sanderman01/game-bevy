@@ -19,7 +19,7 @@ fn main() {
     })
     .with_content_search_paths(["game", "mods", "examples"]);
 
-    app.add_plugins(engine)
+    app.add_plugins(ename_big_space::with_big_space(engine))
         .add_plugins(example_game_lib::GamePlugins);
 
     app.run();

@@ -12,7 +12,7 @@ use big_space::prelude::{BigSpace, CellCoord, FloatingOrigin, Grid};
 use bevy::math::{DAffine3, DQuat, DVec3};
 
 use super::grid::translation_in_parent;
-use crate::spatial::SpatialSystems;
+use ename_engine::spatial::SpatialSystems;
 
 /// Attach this to any entity that should automatically become a child of the nearest root
 /// `Grid` (an entity carrying both `BigSpace` and `Grid`) when one exists, and a parentless root

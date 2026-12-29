@@ -1,6 +1,7 @@
-//! `ename_engine` -- the runtime layer: camera rig, big_space integration, physics glue, input,
-//! time control, log capture, the command registry, waiting for the world to settle, screenshots,
-//! video capture, save sections. It installs user storage (`ename_storage`) in the persistent data directory.
+//! `ename_engine` -- the runtime layer: camera rig, physics glue, input, time control, log capture,
+//! the command registry, waiting for the world to settle, screenshots, video capture, save sections.
+//! It installs user storage (`ename_storage`) in the persistent data directory. Worlds are flat by
+//! default; `ename_big_space` replaces the [`spatial`] backend for worlds larger than `f32` holds.
 //!
 //! Sits directly above the asset crates. It must never depend on `ename_editor` or `example_game_lib`:
 //! if engine code needs something from a higher layer, move the shared type down or invert the
@@ -10,7 +11,6 @@
 
 pub mod application;
 pub mod asset_info;
-pub mod big_space;
 pub mod camera;
 pub mod capture;
 pub mod clock;
@@ -39,11 +39,9 @@ pub mod video;
 pub mod wait;
 mod wine;
 
-use ::big_space::plugin::BigSpaceDefaultPlugins;
 use application::{ApplicationPaths, ApplicationPlugin, OrganisationName, Paths, ProjectName};
 use bevy::{
     app::PluginGroupBuilder, asset::AssetPlugin, gltf::GltfPlugin, log::LogPlugin, prelude::*,
-    transform::TransformPlugin,
 };
 use ename_asset_content::AssetContentPlugin;
 use std::path::PathBuf;
@@ -67,11 +65,11 @@ pub use ename_asset_content::LOAD_ORDER_FILE;
 
 /// Everything a target needs to run on this engine, `DefaultPlugins` included.
 ///
-/// The group owns `DefaultPlugins` deliberately: big_space supplies transform propagation, so
-/// Bevy's `TransformPlugin` has to be disabled, and a `PluginGroup` cannot disable a plugin
-/// belonging to a different group. If a binary assembled `DefaultPlugins` itself, every target
-/// would have to remember that call, and forgetting it gives double propagation with no
-/// compile error.
+/// The group owns `DefaultPlugins` deliberately: a `PluginGroup` cannot disable a plugin belonging
+/// to a different group, and a spatial add-on may have to. `ename_big_space::with_big_space` takes
+/// this group and disables Bevy's `TransformPlugin`, because big_space supplies transform
+/// propagation. If a binary assembled `DefaultPlugins` itself, every target would have to remember
+/// that call, and forgetting it gives double propagation with no compile error.
 ///
 /// It also owns the `alias://` asset source, for the same reason it owns `DefaultPlugins`: the
 /// source has to be registered before `AssetPlugin` builds, and only the group holding
@@ -161,28 +159,6 @@ impl EnginePlugins {
     }
 }
 
-// big_space's plugins. Hierarchy validation and the grid gizmos' spatial hashing cost
-// main-thread time every frame, so they come only with the `big_space_debug` feature.
-#[cfg(feature = "big_space_debug")]
-fn big_space_plugins() -> PluginGroupBuilder {
-    BigSpaceDefaultPlugins
-        .build()
-        .add_group(::big_space::plugin::BigSpaceDebugPlugins::default())
-}
-
-#[cfg(not(feature = "big_space_debug"))]
-fn big_space_plugins() -> PluginGroupBuilder {
-    use ::big_space::plugin::BigSpaceValidationPlugin;
-
-    let group = BigSpaceDefaultPlugins.build();
-    // big_space adds validation in every build with debug assertions.
-    if group.contains::<BigSpaceValidationPlugin>() {
-        group.disable::<BigSpaceValidationPlugin>()
-    } else {
-        group
-    }
-}
-
 impl PluginGroup for EnginePlugins {
     fn build(self) -> PluginGroupBuilder {
         let application_paths = self.application_paths();
@@ -247,9 +223,6 @@ impl PluginGroup for EnginePlugins {
             // `.set(StoragePlugin::with_backend(..))`.
             .add_after::<ApplicationPlugin>(storage)
             .add(spatial::SpatialPlugin)
-            .disable::<TransformPlugin>()
-            .add_group(big_space_plugins())
-            .add(big_space::BigSpacePlugin)
             // After `DefaultPlugins`: its `finish` must follow the render plugin's.
             .add(texture::TextureLoadPlugin)
             .add(debug_switch::DebugSwitchPlugin)
@@ -295,20 +268,6 @@ mod tests {
     fn engine_in(root: &std::path::Path) -> EnginePlugins {
         EnginePlugins::new(ORG, PROJECT)
             .with_application_paths(Paths::from_paths(root.join("data"), root.join("cache")))
-    }
-
-    #[test]
-    fn big_space_debug_plugins_come_only_with_the_feature() {
-        let group = engine_in(&std::env::temp_dir()).build();
-        let debug = cfg!(feature = "big_space_debug");
-        assert_eq!(
-            group.enabled::<::big_space::plugin::BigSpaceValidationPlugin>(),
-            debug
-        );
-        assert_eq!(
-            group.contains::<::big_space::prelude::CellHashingPlugin<()>>(),
-            debug
-        );
     }
 
     #[test]

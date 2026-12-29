@@ -70,6 +70,7 @@ ename_asset_package = { path = "ename_asset_package", version = "0.0.0", default
 # `default-features = false` for the same reason again, and so every consumer names the archive
 # formats it wants: `zip` and `tar` are off unless asked for.
 ename_asset_vfs = { path = "ename_asset_vfs", version = "0.0.0", default-features = false }
+ename_big_space = { path = "ename_big_space", version = "0.0.0" }
 ename_editor = { path = "ename_editor", version = "0.0.0" }
 ename_engine = { path = "ename_engine", version = "0.0.0" }
 ename_filesystem_cache = { path = "ename_filesystem_cache", version = "0.0.0" }

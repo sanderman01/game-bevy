@@ -142,7 +142,7 @@ fn despawn_pending_container(world: &mut World, path: &str) {
 
 /// Despawns every one of `entities`. A `GridFollowCamera` parented under a stage's `Grid` is not
 /// despawned with it: the grid's own `Despawn` observer detaches it first
-/// (`crate::big_space::camera`).
+/// (`ename_big_space::camera`).
 fn despawn_all(world: &mut World, entities: Vec<Entity>) {
     for entity in entities {
         // A parent's despawn cascades to its children (Bevy's linked-spawn hierarchy

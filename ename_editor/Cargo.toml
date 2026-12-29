@@ -7,8 +7,8 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-# big_space's hierarchy validation and the `overlay.grids` gizmos; see `ename_engine`.
-big_space_debug = ["ename_engine/big_space_debug"]
+# big_space's hierarchy validation and the `overlay.grids` gizmos; see `ename_big_space`.
+big_space_debug = ["ename_big_space/debug"]
 
 [dependencies]
 bevy = { workspace = true }
@@ -16,6 +16,7 @@ bevy-inspector-egui = { workspace = true }
 bevy_egui = { workspace = true }
 egui = { workspace = true }
 egui_dock = { workspace = true }
+ename_big_space = { workspace = true }
 ename_engine = { workspace = true }
 rfd = { workspace = true }
 schemars = { workspace = true }

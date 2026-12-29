@@ -20,7 +20,7 @@ fn main() -> AppExit {
     })
     .with_content_search_paths(["game", "mods", "examples"]);
 
-    app.add_plugins(engine)
+    app.add_plugins(ename_big_space::with_big_space(engine))
         .add_plugins(example_game_lib::GamePlugins);
 
     app.add_plugins(ename_editor::EditorPlugins::default().with_viewpoints_file(viewpoints_path()));

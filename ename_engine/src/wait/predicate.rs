@@ -516,7 +516,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::big_space::{CellCoord, Grid, grid::GRID_BACKEND};
     use crate::{
         command::{
             Caller, CommandPlugin, CommandScope, CommandWorldExt, JobId, JobStatus, Jobs, Reply,
@@ -543,7 +542,6 @@ mod tests {
             .register_type::<Speed>()
             .register_type::<Mode>()
             .register_type::<Transform>()
-            .register_type::<CellCoord>()
             .init_resource::<Mode>();
         app.world_mut().spawn((
             Name::new("Crate"),
@@ -701,27 +699,6 @@ mod tests {
             "invalid_params",
             "a missing value"
         );
-        app.insert_resource(GRID_BACKEND);
-        let transform = |path: &str, op: &str| {
-            json!({ "component": {
-                "name": "Crate", "component": "bevy_transform::components::transform::Transform",
-                "path": path, "op": op, "value": 0
-            } })
-        };
-        for path in ["translation.y", ".translation", "#0", ".#0.y", ""] {
-            assert_eq!(
-                refused(&mut app, transform(path, "lt")),
-                "invalid_params",
-                "{path}"
-            );
-        }
-        let err = call(
-            &mut app,
-            json!({ "component": { "name": "Crate", "component": "CellCoord", "op": "exists" } }),
-        )
-        .unwrap_err();
-        assert_eq!(err.kind, "invalid_params");
-        assert!(err.hint.unwrap().contains("position"));
     }
 
     #[test]
@@ -810,48 +787,12 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind, "no_transform");
-    }
-
-    #[test]
-    fn a_position_condition_compares_absolute_metres() {
-        let mut app = app();
-        app.insert_resource(GRID_BACKEND);
-        let grid = app.world_mut().spawn(Grid::new(100.0, 0.0)).id();
-        let body = app
-            .world_mut()
-            .spawn((
-                Name::new("Body"),
-                ChildOf(grid),
-                CellCoord::new(0, 2, 0),
-                Transform::from_xyz(0.0, 5.0, 0.0),
-            ))
-            .id();
-        let below = |value: f64| json!({ "position": { "name": "Body", "axis": "y", "op": "lt", "value": value } });
-        // Cell 2 of 100 m plus 5 m: 205 m, not the 5 m the transform alone says.
-        assert!(!holds(&mut app, below(200.0)));
-        let job = call(&mut app, below(200.0)).unwrap();
-        app.update();
-        app.world_mut()
-            .entity_mut(body)
-            .insert(CellCoord::new(0, 1, 0));
-        app.update();
-        let status = status(&app, &job);
-        assert_eq!(
-            status.result.unwrap()["met"]["position"],
-            json!([0.0, 105.0, 0.0])
-        );
         let err = call(
             &mut app,
             json!({ "position": { "name": "Body", "axis": "y", "op": "eq", "value": 1.0 } }),
         )
         .unwrap_err();
         assert_eq!(err.kind, "invalid_params");
-        let err = call(
-            &mut app,
-            json!({ "position": { "name": "Crate", "axis": "y", "op": "lt", "value": 1.0 } }),
-        )
-        .unwrap_err();
-        assert_eq!(err.kind, "not_on_grid");
     }
 
     #[test]

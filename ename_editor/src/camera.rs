@@ -901,7 +901,7 @@ pub(crate) const MAX_EDITOR_PITCH_DEGREES: f64 = 89.0;
 mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
-    use ename_engine::big_space::{
+    use ename_big_space::{
         BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid,
     };
     use std::time::Duration;

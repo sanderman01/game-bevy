@@ -15,6 +15,7 @@ webgpu = ["bevy/webgpu"]
 
 [dependencies]
 bevy = { workspace = true }
+ename_big_space = { workspace = true }
 ename_engine = { workspace = true, features = ["tar", "zip"] }
 example_game_lib = { workspace = true }
 

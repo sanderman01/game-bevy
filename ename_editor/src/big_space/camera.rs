@@ -2,11 +2,11 @@
 //! which view is shown.
 
 use bevy::prelude::*;
+use ename_big_space::{
+    BigSpace, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate, FrozenOrigin,
+    GridFollowCamera, set_origin_frozen,
+};
 use ename_engine::{
-    big_space::{
-        BigSpace, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate, FrozenOrigin,
-        GridFollowCamera, set_origin_frozen,
-    },
     debug_switch::{DebugSwitchAppExt, DebugSwitchSpec},
     stage::WorldLoaded,
 };

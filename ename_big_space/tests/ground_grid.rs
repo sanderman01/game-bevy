@@ -8,8 +8,10 @@ use bevy::{
     asset::AssetPlugin, camera::primitives::MeshAabb, math::DVec3, mesh::MeshPlugin, prelude::*,
     time::TimeUpdateStrategy,
 };
+use ename_big_space::{
+    BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid, GridPhysicsPlugin,
+};
 use ename_engine::{
-    big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid},
     camera::ground::{CameraGroundPlugin, GroundGuardMode, GroundSurface, ground_below},
     physics::PhysicsIntegrationPlugin,
 };
@@ -35,6 +37,7 @@ impl Scene {
             AssetPlugin::default(),
             MeshPlugin,
             PhysicsIntegrationPlugin,
+            GridPhysicsPlugin,
             CameraGroundPlugin,
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -51,7 +54,7 @@ impl Scene {
                 ChildOf(grid),
                 CellCoord::new(40, 0, -25),
                 Transform::from_xyz(3.0, 40.0, -7.0),
-                ename_engine::big_space::FloatingOriginCandidate(0),
+                ename_big_space::FloatingOriginCandidate(0),
             ))
             .id();
         Self { app, grid, origin }

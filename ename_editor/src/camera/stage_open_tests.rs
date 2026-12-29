@@ -22,8 +22,8 @@ use bevy::{
     time::TimeUpdateStrategy,
     world_serialization::{DynamicWorld, DynamicWorldRoot, WorldSerializationPlugin},
 };
+use ename_big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid};
 use ename_engine::{
-    big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, Grid},
     camera::MainCamera,
     spatial,
     stage::{

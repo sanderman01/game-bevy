@@ -1,4 +1,4 @@
-//! `PhysicsIntegrationPlugin` inside one big_space grid: bodies keep every tick of motion on frames
+//! `GridPhysicsPlugin` inside one big_space grid: bodies keep every tick of motion on frames
 //! with several fixed ticks, follow origin shifts and `Transform` edits on the next tick, and new
 //! bodies and colliders start at their cell rather than cells away.
 
@@ -17,6 +17,7 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use big_space::prelude::{BigSpace, BigSpaceDefaultPlugins, CellCoord, FloatingOrigin, Grid};
+use ename_big_space::GridPhysicsPlugin;
 use ename_engine::physics::PhysicsIntegrationPlugin;
 
 const EDGE: f32 = 100.0;
@@ -67,6 +68,7 @@ impl Scene {
             AssetPlugin::default(),
             MeshPlugin,
             PhysicsIntegrationPlugin,
+            GridPhysicsPlugin,
         ))
         .insert_resource(Gravity(Vec3::ZERO))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use bevy::{reflect::GetPath, time::TimeUpdateStrategy};
+use ename_big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, Grid};
 use ename_engine::{
-    big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, Grid},
     camera::ground::{CameraGroundGuard, GroundAnswer, GroundProbeAppExt},
     command::{Caller, CommandPlugin, CommandScope, CommandWorldExt, JobId, JobStatus, Reply},
     wait::WaitPlugin,

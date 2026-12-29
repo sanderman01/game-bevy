@@ -24,7 +24,7 @@
 //! than a runaway, and revisit this.
 
 use bevy::prelude::*;
-use ename_engine::big_space::{CellCoord, Grid};
+use ename_big_space::{CellCoord, Grid};
 
 /// Keeps the gizmo's drag snapshot in the cell the dragged entity is currently in.
 ///

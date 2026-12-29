@@ -4,7 +4,7 @@
 
 use bevy::{gizmos::config::GizmoConfigStore, prelude::*};
 
-use crate::debug_switch::{DebugSwitchAppExt, DebugSwitchKeys, DebugSwitchSpec};
+use ename_engine::debug_switch::{DebugSwitchAppExt, DebugSwitchKeys, DebugSwitchSpec};
 
 /// Whether the grid gizmos are drawn. Off by default.
 #[derive(Resource, Debug, Clone, Copy, Default, Reflect)]

@@ -26,8 +26,13 @@ check() {
 # Network crates the engine and the editor could plausibly pick up. Neither may: the engine is in
 # every build, shipping included, and the editor reaches the side channel only through commands.
 network='bevy_remote|reqwest|hyper|tokio|rmcp'
+# big_space is an add-on: only the two crates that integrate it may name it, so a game without it
+# has it neither in its build nor in its `Cargo.lock`. The core reaches it through
+# `ename_engine::spatial`.
+grids='big_space|ename_big_space|ename_editor_big_space'
 # `ename_engine` may depend on the asset crates below it, and must not name anything above.
-check ename_engine "ename_editor|example_game_lib|$network"
+check ename_engine "ename_editor|example_game_lib|$grids|$network"
+check ename_big_space "ename_editor|ename_editor_big_space|ename_remote|ename_mcp|example_.*|$network"
 # The bottom of the asset stack. `ename_asset_vfs` is the leaf: the filesystem seam and the
 # archive mounts, naming nothing first-party.
 check ename_asset_vfs 'ename_.*'
@@ -42,10 +47,10 @@ check ename_asset_package 'ename_asset_content|ename_engine|ename_editor|example
 check ename_asset_content 'ename_engine|ename_editor|example_game_lib'
 check ename_editor "example_game_lib|ename_remote|$network"
 check example_game_lib 'ename_editor'
-check ename_remote 'ename_editor|example_game_lib'
+check ename_remote "ename_editor|example_game_lib|$grids"
 # The sidecar is a separate process. A first-party dependency here would mean it had started
 # linking the engine it is supposed to talk to over a socket.
-check ename_mcp 'ename_.*'
+check ename_mcp 'ename_.*|big_space'
 # Per-user directories, shared by the engine and `ename_xtask`: a leaf with no first-party deps.
 check ename_application 'ename_.*|example_.*|bevy|bevy_.*'
 # The disk cache: per-user directories are the only first-party crate it may name, and no Bevy,
