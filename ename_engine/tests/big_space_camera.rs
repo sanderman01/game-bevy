@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use big_space::plugin::BigSpaceDefaultPlugins;
-use big_space::prelude::{BigSpace, BigSpaceCameraController, CellCoord, FloatingOrigin, Grid};
+use big_space::prelude::{BigSpace, CellCoord, FloatingOrigin, Grid};
 use ename_engine::big_space::{
     BigSpacePlugin, FloatingOriginCandidate, FrozenOrigin, GridFollowCamera, root_frame_pose,
     set_origin_frozen,
@@ -44,7 +44,6 @@ fn a_grid_follow_camera_with_no_grid_present_stays_parentless_and_gains_no_cell_
     app.update();
 
     let entity = app.world().entity(camera);
-    assert!(entity.contains::<BigSpaceCameraController>());
     assert!(!entity.contains::<CellCoord>());
     assert!(!entity.contains::<bevy::prelude::ChildOf>());
 }

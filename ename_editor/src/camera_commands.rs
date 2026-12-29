@@ -614,7 +614,9 @@ fn write_placed(
     let focus = target
         .map(|target| target_point(world, target))
         .transpose()?;
-    reset_motion(world, choice, camera, focus);
+    if choice == CameraChoice::EditorCamera {
+        reset_editor_camera_motion(world, camera, focus);
+    }
     Ok(())
 }
 
@@ -932,19 +934,6 @@ fn live_virtual_camera(world: &mut World, camera: Entity) -> Option<Entity> {
         .filter(|(_, vc)| vc.enabled && vc.channel_mask & mask != 0)
         .max_by_key(|(_, vc)| vc.priority)
         .map(|(entity, _)| entity)
-}
-
-fn reset_motion(world: &mut World, choice: CameraChoice, camera: Entity, focus: Option<DVec3>) {
-    match choice {
-        CameraChoice::EditorCamera => reset_editor_camera_motion(world, camera, focus),
-        CameraChoice::GameCamera => {
-            if let Some(mut controller) =
-                world.get_mut::<ename_engine::big_space::BigSpaceCameraController>(camera)
-            {
-                ename_engine::camera::pose::reset_controller_motion(&mut controller);
-            }
-        }
-    }
 }
 
 /// Absolute pose, or the plain `Transform` of a camera with no grid (an editor before any stage

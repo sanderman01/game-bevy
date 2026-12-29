@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bevy::{reflect::GetPath, time::TimeUpdateStrategy};
 use ename_engine::{
-    big_space::{BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, Grid},
+    big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, Grid},
     camera::ground::{CameraGroundGuard, GroundAnswer, GroundProbeAppExt},
     command::{Caller, CommandPlugin, CommandScope, CommandWorldExt, JobId, JobStatus, Reply},
     wait::WaitPlugin,
@@ -10,7 +10,7 @@ use ename_engine::{
 use serde_json::{Value, json};
 
 use super::*;
-use crate::camera::{EditorCameraPlugin, orbit_focus};
+use crate::camera::{EditorCameraPlugin, FreeFlightState, orbit_focus};
 
 /// Ground that ignores the point's height, like streamed terrain.
 #[derive(Resource, Default)]
@@ -135,10 +135,10 @@ fn a_camera_with_leftover_velocity_stays_put_while_paused() {
     let camera = editor_camera(&mut app);
     app.world_mut().resource_mut::<Time<Virtual>>().pause();
     *app.world_mut()
-        .get_mut::<BigSpaceCameraController>(camera)
+        .get_mut::<FreeFlightState>(camera)
         .unwrap()
-        .path_mut::<DVec3>("vel_translation")
-        .unwrap() = DVec3::new(0.0, 0.0, -0.5);
+        .path_mut::<Vec3>("vel_translation")
+        .unwrap() = Vec3::new(0.0, 0.0, -0.5);
     look_at(
         &mut app,
         json!({ "position": [5.0, 6.0, 7.0], "yaw": 0.0, "pitch": 0.0 }),

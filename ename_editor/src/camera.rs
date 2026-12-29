@@ -11,9 +11,8 @@ use bevy::{
 };
 use ename_engine::big_space::grid;
 use ename_engine::big_space::{
-    BigSpace, BigSpaceCameraController, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate,
-    FrozenOrigin, Grid, GridCameraSystems, GridFollowCamera, Grids, root_frame_pose,
-    set_origin_frozen,
+    BigSpace, BigSpaceCameraInput, CellCoord, FloatingOriginCandidate, FrozenOrigin, Grid,
+    GridFollowCamera, Grids, root_frame_pose, set_origin_frozen,
 };
 use ename_engine::camera::MainCameraFilter;
 use ename_engine::debug_overlay::DebugOverlayHost;
@@ -29,13 +28,34 @@ use crate::panels::{ActiveViewport, UiState};
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub(crate) struct EditorCamera;
 
-/// Free-flight-only velocity state, carried between frames while `EditorCamera` has no
-/// `CellCoord` (no Grid to fly relative to, so big_space's own `camera_controller` won't touch
-/// it). `BigSpaceCameraController`'s own velocity fields are private to big_space; this is
-/// `EditorCamera`'s equivalent, used only by [`apply_free_flight`]. Speed/smoothness/bounds
-/// configuration is deliberately *not* duplicated here -- both flight paths read that from the
-/// `BigSpaceCameraController` that [`GridFollowCamera`] keeps present on the same entity at all
-/// times.
+/// How the editor camera flies. The scroll wheel turns `speed` (see [`adjust_fly_speed`]).
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub(crate) struct EditorFlight {
+    /// Not metres per second: [`apply_flight`] flies at `speed * (speed + boost)`, so this is
+    /// nearer its square root.
+    pub(crate) speed: f64,
+    /// How much of the velocity is kept per 60 Hz frame, from 0 (none, no smoothing) up to 1.
+    pub(crate) smoothness: f64,
+    /// As `smoothness`, for turning.
+    pub(crate) rotational_smoothness: f64,
+    pub(crate) speed_pitch: f64,
+    pub(crate) speed_yaw: f64,
+}
+
+impl Default for EditorFlight {
+    fn default() -> Self {
+        Self {
+            speed: INITIAL_FLY_SPEED,
+            smoothness: 0.85,
+            rotational_smoothness: 0.8,
+            speed_pitch: 2.0,
+            speed_yaw: 2.0,
+        }
+    }
+}
+
+/// The velocity [`apply_flight`] carries between frames, per frame rather than per second.
 #[derive(Component, Reflect, Debug, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub(crate) struct FreeFlightState {
@@ -67,10 +87,8 @@ pub(crate) struct OrbitFocus {
     distance: f32,
 }
 
-/// Frame-local flight input, in the same aircraft axes as `BigSpaceCameraInput`. Captured by
-/// [`write_editor_camera_intent`], consumed by whichever of [`apply_grid_flight`] /
-/// [`apply_free_flight`] matches `EditorCamera`'s current attachment state, and cleared by
-/// whichever one runs.
+/// Frame-local flight input, in aircraft axes. Captured by [`write_editor_camera_intent`],
+/// consumed and cleared by [`apply_flight`].
 #[derive(Resource, Debug, Default, Clone)]
 struct EditorCameraIntent {
     forward: f64,
@@ -125,7 +143,7 @@ impl Default for EditorCameraSettings {
 const FLY_CAMERA_BUTTON: MouseButton = MouseButton::Right;
 
 /// Factor applied per plain scroll tick to whichever quantity the wheel is currently adjusting --
-/// `BigSpaceCameraController::speed` while flying, `OrbitFocus::distance` while orbiting.
+/// `EditorFlight::speed` while flying, `OrbitFocus::distance` while orbiting.
 ///
 /// Proportional rather than an additive step, because neither quantity has a fixed scale: fly speed
 /// spans several orders of magnitude between inspecting a prop and crossing a system, and orbit
@@ -143,18 +161,10 @@ const SCROLL_COARSE_FACTOR: f64 = 1.5;
 /// apply tens of ticks where a line-scrolling mouse applies one.
 const SCROLL_PIXELS_PER_TICK: f64 = 50.0;
 
-/// Bounds on `BigSpaceCameraController::speed`, the knob [`adjust_fly_speed`] turns.
-///
-/// Deliberately *not* `BigSpaceCameraController::speed_bounds`, which big_space applies to the
-/// metres-per-second it finally derives, after its own `speed * (speed + boost)`. Clamping the knob
-/// to those is a unit confusion, and with big_space's `1e-17` default floor it is what let a single
-/// scroll tick down pin `speed` to `1e-17` -- a camera that no longer moves at all.
+/// Bounds on `EditorFlight::speed`, the knob [`adjust_fly_speed`] turns.
 const FLY_SPEED_BOUNDS: [f64; 2] = [0.1, 300.0];
 
-/// `BigSpaceCameraController::speed` the editor camera starts at.
-///
-/// Not metres per second: both flight paths compute `speed * (speed + boost)`, so this is nearer
-/// its square root -- `4.0` is about 16 m/s unboosted.
+/// `EditorFlight::speed` the editor camera starts at: about 16 m/s unboosted.
 const INITIAL_FLY_SPEED: f64 = 4.0;
 
 /// `EditorCamera`'s spawn-time `OrbitFocus` sits this far in front of it, so orbiting has
@@ -196,6 +206,7 @@ impl Plugin for EditorCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EditorCameraIntent>()
             .register_type::<EditorCameraSettings>()
+            .register_type::<EditorFlight>()
             .register_type::<FreeFlightState>()
             .register_type::<EditorCameraFocus>()
             .register_type::<OrbitFocus>()
@@ -218,8 +229,7 @@ impl Plugin for EditorCameraPlugin {
                     write_editor_camera_intent,
                     adjust_fly_speed,
                     apply_orbit,
-                    apply_grid_flight.in_set(GridCameraSystems::Apply),
-                    apply_free_flight,
+                    apply_flight,
                     correct_camera_roll,
                 )
                     .chain()
@@ -447,7 +457,7 @@ fn spawn_editor_camera(mut commands: Commands, settings: Res<EditorCameraSetting
     commands.spawn((
         EditorCamera,
         GridFollowCamera,
-        editor_camera_controller(),
+        EditorFlight::default(),
         FloatingOriginCandidate(EDITOR_CAMERA_ORIGIN_PRIORITY),
         FreeFlightState::default(),
         OrbitFocus {
@@ -480,22 +490,6 @@ fn apply_camera_settings(
     }
 }
 
-/// The editor camera's own controller settings, supplied at spawn in place of the default
-/// `GridFollowCamera` would otherwise `#[require]` in.
-///
-/// `slow_near_objects` is off. big_space leaves it on, which makes its `camera_controller` compute
-/// `nearest_object_distance * controller.speed` rather than using `controller.speed` as the speed --
-/// so on the grid-attached path (the one the editor is on whenever a stage is loaded) flight speed
-/// swings with whatever geometry happens to be near the camera, with nobody having touched the
-/// wheel, and the speed the wheel sets is only a multiplier on it. Off, `controller.speed` means one
-/// thing on both paths, which is also what makes [`apply_free_flight`]'s claim to reproduce
-/// `camera_controller`'s `nearest_object: None` branch true in practice rather than only in tests.
-fn editor_camera_controller() -> BigSpaceCameraController {
-    BigSpaceCameraController::default()
-        .with_speed(INITIAL_FLY_SPEED)
-        .with_slowing(false)
-}
-
 /// The scroll ticks accumulated in `wheel`, with pixel-unit wheels folded onto the same scale as
 /// line-unit ones (see [`SCROLL_PIXELS_PER_TICK`]).
 fn scroll_ticks(wheel: &mut MessageReader<MouseWheel>) -> f64 {
@@ -521,10 +515,9 @@ fn scroll_factor(keyboard: &ButtonInput<KeyCode>, ticks: f64) -> f64 {
 }
 
 /// big_space's own WASD/Space/Ctrl/Q-E-roll bindings (`default_camera_inputs`) are never wanted
-/// here -- this crate supplies its own Unreal-style ones instead. `BigSpaceCameraInput::reset`
-/// preserves `defaults_disabled` across every reset, so setting this once at startup is enough;
-/// it must not be left to [`apply_grid_flight`] alone, which only touches the resource while a
-/// grid is attached and would otherwise leave big_space's defaults live the rest of the time.
+/// here: the editor camera has its own, and a game camera with big_space's controller must not fly
+/// along on the same keys. `BigSpaceCameraInput::reset` preserves `defaults_disabled`, so setting
+/// this once at startup is enough.
 fn disable_default_camera_inputs(mut input: ResMut<BigSpaceCameraInput>) {
     input.defaults_disabled = true;
 }
@@ -562,15 +555,14 @@ fn write_editor_camera_intent(
     }
 }
 
-/// Scroll wheel while flying scales `BigSpaceCameraController::speed`: a fine factor per plain
-/// tick, a coarse one per Shift+tick (see [`SCROLL_FINE_FACTOR`]). Stands down while orbiting --
+/// Scroll wheel while flying scales `EditorFlight::speed`: a fine factor per plain tick, a coarse one per Shift+tick (see [`SCROLL_FINE_FACTOR`]). Stands down while orbiting --
 /// scrolling then adjusts `OrbitFocus::distance` instead (see [`apply_orbit`]), and must not also
 /// drift the persistent fly speed.
 fn adjust_fly_speed(
     mouse_button: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
-    mut cams: Query<&mut BigSpaceCameraController, With<EditorCamera>>,
+    mut cams: Query<&mut EditorFlight, With<EditorCamera>>,
 ) {
     if !mouse_button.pressed(FLY_CAMERA_BUTTON) || orbit_active(&mouse_button, &keyboard) {
         wheel.clear();
@@ -580,11 +572,11 @@ fn adjust_fly_speed(
     if ticks == 0.0 {
         return;
     }
-    let Ok(mut controller) = cams.single_mut() else {
+    let Ok(mut flight) = cams.single_mut() else {
         return;
     };
     let [min, max] = FLY_SPEED_BOUNDS;
-    controller.speed = (controller.speed * scroll_factor(&keyboard, ticks)).clamp(min, max);
+    flight.speed = (flight.speed * scroll_factor(&keyboard, ticks)).clamp(min, max);
 }
 
 /// Orbits `EditorCamera` around its `OrbitFocus` while RMB+Alt are held: drag to rotate around the
@@ -726,62 +718,24 @@ fn place_camera(
     }
 }
 
-/// Grid-attached path: hands the intent to big_space's own `camera_controller`, the same way the
-/// deleted `ename_engine::input::FlyCameraPlugin` did.
-fn apply_grid_flight(
-    mut intent: ResMut<EditorCameraIntent>,
-    mut input: ResMut<BigSpaceCameraInput>,
-    cams: Query<(), (With<EditorCamera>, With<CellCoord>)>,
-) {
-    if cams.is_empty() {
-        return;
-    }
-    input.forward = intent.forward;
-    input.up = intent.up;
-    input.right = intent.right;
-    input.pitch = intent.pitch;
-    input.yaw = intent.yaw;
-    input.boost = intent.boost;
-    intent.clear();
-}
-
-/// Free path: there is no Grid to fly relative to, so big_space's `camera_controller` (which
-/// hard-requires `CellCoord`) never touches this entity. This integrates `Transform` directly
-/// instead, mirroring `camera_controller`'s own smoothing and speed formulas in plain `f32`, with
-/// no cell bookkeeping. There is deliberately no nearest-object slowdown: `nearest_object` is
-/// private to big_space and only ever set by its `nearest_objects_in_grid` system, which
-/// hard-requires `CellCoord` and so never runs on a `CellCoord`-less entity -- meaning free mode
-/// can only ever be in `camera_controller`'s `nearest_object: None` branch, where its speed
-/// formula reduces to `controller.speed * (controller.speed + boost)`. The formula below
-/// reproduces exactly that branch, not merely an approximation of it: at any `controller.speed`
-/// other than `1.0`, a formula merely linear in `controller.speed` (as an earlier draft had) gives
-/// a real speed discontinuity crossing in and out of a Grid. Runs unconditionally after
-/// [`apply_grid_flight`] in the same `.chain()`, and is itself responsible for clearing
-/// `EditorCameraIntent` whenever the grid path didn't (its query is empty exactly when the grid
-/// path's was not, since a camera is never both attached and unattached in the same frame).
-#[allow(clippy::type_complexity)]
-fn apply_free_flight(
+/// Integrates the intent into the camera's `Transform`, with the velocity smoothed over frames
+/// independently of the frame rate. The `Transform` is relative to whatever the camera is in; a
+/// spatial backend that splits positions folds a large translation back by itself.
+fn apply_flight(
     time: Res<Time>,
     mut intent: ResMut<EditorCameraIntent>,
-    mut cams: Query<
-        (
-            &mut Transform,
-            &BigSpaceCameraController,
-            &mut FreeFlightState,
-        ),
-        (With<EditorCamera>, Without<CellCoord>),
-    >,
+    mut cams: Query<(&mut Transform, &EditorFlight, &mut FreeFlightState), With<EditorCamera>>,
 ) {
-    let Ok((mut transform, controller, mut state)) = cams.single_mut() else {
+    let Ok((mut transform, flight, mut state)) = cams.single_mut() else {
         return;
     };
 
-    let speed = (controller.speed * (controller.speed + intent.boost as u32 as f64))
-        .clamp(controller.speed_bounds[0], controller.speed_bounds[1]);
+    let speed = flight.speed * (flight.speed + intent.boost as u32 as f64);
+    // Clamped so a stall does not become a leap.
     let dt = time.delta_secs_f64().min(0.1);
-    let lerp_translation = 1.0 - controller.smoothness.clamp(0.0, 0.999).powf(dt * 60.0);
+    let lerp_translation = 1.0 - flight.smoothness.clamp(0.0, 0.999).powf(dt * 60.0);
     let lerp_rotation = 1.0
-        - controller
+        - flight
             .rotational_smoothness
             .clamp(0.0, 0.999)
             .powf(dt * 60.0);
@@ -796,8 +750,8 @@ fn apply_free_flight(
 
     let target_rotation = Quat::from_euler(
         EulerRot::XYZ,
-        (intent.pitch * dt * controller.speed_pitch) as f32,
-        (intent.yaw * dt * controller.speed_yaw) as f32,
+        (intent.pitch * dt * flight.speed_pitch) as f32,
+        (intent.yaw * dt * flight.speed_yaw) as f32,
         0.0,
     );
     state.vel_rotation = state
@@ -809,16 +763,14 @@ fn apply_free_flight(
     intent.clear();
 }
 
-/// Neutralizes roll drift. Both flight paths accumulate rotation incrementally
-/// (`transform.rotation *= step`, or big_space's equivalent inside `camera_controller` for the
-/// grid-attached path, which this crate doesn't own and can't fix directly) -- the classic
-/// FPS-camera bug where mixed pitch+yaw drifts roll over time, because each frame's yaw is applied
-/// in the camera's *current*, possibly already-pitched, local frame rather than around true
-/// world-Y. Rebuilding the rotation from the resulting forward vector each frame, with world-Y as
-/// up, is roll-free by construction and needs no bookkeeping across frames. Runs last in the
-/// chain, after both flight paths and after orbit (whose `look_to` output this is a harmless
-/// no-op for, since orbit is already roll-free) -- the single place roll gets neutralized,
-/// regardless of source.
+/// Neutralizes roll drift. [`apply_flight`] accumulates rotation incrementally
+/// (`transform.rotation *= step`) -- the classic FPS-camera bug where mixed pitch+yaw drifts roll
+/// over time, because each frame's yaw is applied in the camera's *current*, possibly
+/// already-pitched, local frame rather than around true world-Y. Rebuilding the rotation from the
+/// resulting forward vector each frame, with world-Y as up, is roll-free by construction and needs
+/// no bookkeeping across frames. Runs last in the chain, after flight and after orbit (whose
+/// `look_to` output this is a harmless no-op for, since orbit is already roll-free) -- the single
+/// place roll gets neutralized, regardless of source.
 fn correct_camera_roll(mut cams: Query<&mut Transform, With<EditorCamera>>) {
     let Ok(mut transform) = cams.single_mut() else {
         return;
@@ -1024,7 +976,7 @@ fn apply_focus_on_f_key(
 }
 
 /// Clears whatever would move `camera` after a pose was written from outside the input path:
-/// free-flight and big_space velocity, and the orbit pivot. The pivot moves to `focus` (absolute
+/// the flight velocity, and the orbit pivot. The pivot moves to `focus` (absolute
 /// metres in the camera's grid), or `distance` ahead of the camera when `None`, and the orbit
 /// distance becomes the camera's distance to it, so the next Alt+RMB orbit does not jump.
 pub(crate) fn reset_editor_camera_motion(world: &mut World, camera: Entity, focus: Option<DVec3>) {
@@ -1032,9 +984,6 @@ pub(crate) fn reset_editor_camera_motion(world: &mut World, camera: Entity, focu
         && (state.vel_translation != Vec3::ZERO || state.vel_rotation != Quat::IDENTITY)
     {
         *state = FreeFlightState::default();
-    }
-    if let Some(mut controller) = world.get_mut::<BigSpaceCameraController>(camera) {
-        ename_engine::camera::pose::reset_controller_motion(&mut controller);
     }
     move_orbit_focus(world, camera, focus);
 }
@@ -1156,14 +1105,15 @@ fn follow_shown_view(
 mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
-    use ename_engine::big_space::{BigSpace, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord};
+    use ename_engine::big_space::{
+        BigSpace, BigSpaceCameraController, BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord,
+    };
     use std::time::Duration;
 
     /// The app the real editor actually runs once a stage is loaded: a root `BigSpace` grid, so
-    /// `sync_grid_attachment` attaches `EditorCamera` to it and big_space's own `camera_controller`
-    /// -- not [`apply_free_flight`] -- is what moves the camera. Every test using the plain
-    /// [`test_app`] runs `CellCoord`-less, a state the real editor is only ever in before a stage
-    /// has loaded, so those tests exercise the path the editor almost never takes.
+    /// `sync_grid_attachment` attaches `EditorCamera` to it and the camera's `Transform` is relative
+    /// to a cell. The plain [`test_app`] runs `CellCoord`-less, a state the real editor is only ever
+    /// in before a stage has loaded.
     fn grid_attached_test_app() -> App {
         let mut app = test_app();
         // `Transform` (and so `GlobalTransform`) is not optional here: `sync_grid_attachment`
@@ -1206,10 +1156,7 @@ mod tests {
     }
 
     fn fly_speed(app: &App, camera: Entity) -> f64 {
-        app.world()
-            .get::<BigSpaceCameraController>(camera)
-            .unwrap()
-            .speed
+        app.world().get::<EditorFlight>(camera).unwrap().speed
     }
 
     /// One scroll tick is a nudge, not a mode switch: whichever way it goes, it must leave the
@@ -1354,9 +1301,8 @@ mod tests {
             "holding Shift should have taken the coarse step, got {left}"
         );
 
-        // Measured as distance flown rather than read off `BigSpaceCameraInput`: nothing writes
-        // that resource on the free-flight path, and `apply_free_flight` clears the intent it
-        // consumes, so by the end of an update there is no boost flag left anywhere to inspect.
+        // Measured as distance flown: `apply_flight` clears the intent it consumes, so by the end
+        // of an update there is no boost flag left to inspect.
         fn distance_flown_holding(shift: Option<KeyCode>) -> f32 {
             let mut app = test_app();
             app.update();
@@ -1397,31 +1343,32 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_camera_does_not_scale_its_speed_by_proximity_to_geometry() {
-        // While `slow_near_objects` is set, big_space's `camera_controller` computes
-        // `nearest_object_distance * controller.speed` instead of using `controller.speed` as the
-        // speed -- so on the grid-attached path (the editor's, whenever a stage is loaded) flight
-        // speed swings with whatever is near the camera, untouched wheel and all.
-        //
-        // Asserted as configuration rather than as flown distance because the behaviour cannot be
-        // reproduced headlessly: big_space's `nearest_objects_in_grid` takes its spatial lookups as
-        // `Option<Res<..>>` and returns early when they are absent, which they are under
-        // `MinimalPlugins`, so `nearest_object` stays `None` no matter what is spawned nearby. A
-        // distance-based version of this test passed just as happily with the bug switched back on.
-        // The bug was confirmed against the running editor instead, whose camera reported
-        // `slow_near_objects: true` alongside a live `nearest_object` 48.9m away.
+    fn a_grid_attached_camera_flies_with_the_editor_integrator() {
         let mut app = grid_attached_test_app();
         let camera = editor_camera(&mut app);
-        let controller = app.world().get::<BigSpaceCameraController>(camera).unwrap();
         assert!(
-            !controller.slow_near_objects,
-            "EditorCamera must opt out of big_space's proximity slowdown, or the scrolled speed is \
-             only a multiplier on the distance to the nearest object"
+            !app.world()
+                .entity(camera)
+                .contains::<BigSpaceCameraController>(),
+            "the editor camera must not carry big_space's controller"
         );
-        assert!(
-            controller.nearest_object().is_none(),
-            "with the slowdown off, nothing should be populating nearest_object"
-        );
+        let position = |app: &App| {
+            ename_engine::spatial::position(app.world(), camera)
+                .unwrap()
+                .position
+        };
+        let before = position(&app);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        for _ in 0..30 {
+            app.update();
+        }
+        let flown = position(&app).distance(before);
+        assert!(flown > 1.0, "30 frames of forward flight moved {flown} m");
     }
 
     fn test_app() -> App {
@@ -1436,9 +1383,8 @@ mod tests {
             // Real-time headless `App::update()` calls run with a near-zero `Time::delta`,
             // which the flight integrator's smoothing formulas correctly read as "barely move
             // this frame" -- that's accurate integration, not a bug, but it makes a real-time
-            // test assert on noise. Force a fixed 60fps step so the math in the plan's own
-            // `apply_free_flight`/big_space's `camera_controller` sees the frame time actual
-            // play would give it.
+            // test assert on noise. Force a fixed 60fps step, the frame time actual play would
+            // give it.
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
                 1.0 / 60.0,
             )));
@@ -1456,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    fn holding_w_with_right_mouse_moves_the_free_flight_camera_forward() {
+    fn holding_w_with_right_mouse_moves_the_detached_camera_forward() {
         let mut app = test_app();
         app.update();
         let camera = app
@@ -1485,16 +1431,8 @@ mod tests {
     }
 
     #[test]
-    fn free_flight_speed_matches_grid_paths_quadratic_speed_formula_after_scrolling() {
-        // big_space's own `camera_controller` (the grid-attached path) computes
-        // `speed = match (nearest_object, slow_near_objects) { (Some(n), true) => n.1.abs(), _ =>
-        // controller.speed } * (controller.speed + boost)`. `nearest_object` is private to
-        // big_space and only ever set by a system that hard-requires `CellCoord`, so a free-flight
-        // (`CellCoord`-less) entity is always in the `_ => controller.speed` branch, which reduces
-        // to `controller.speed * (controller.speed + boost)` -- quadratic in `controller.speed`,
-        // not linear. At the default `speed == 1.0` a linear formula and this quadratic one agree
-        // (1*1 == 1+0 == 1), which is why `holding_w_...` above doesn't catch a regression here;
-        // this test scrolls to a non-default speed first so the two formulas disagree.
+    fn flight_speed_is_quadratic_in_the_scrolled_speed() {
+        // `speed * (speed + boost)`, so a few ticks span inspecting a prop and crossing a map.
         let mut app = test_app();
         app.update();
         let camera = app
@@ -1507,15 +1445,12 @@ mod tests {
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Right);
-        // One plain (non-shift) scroll tick, to get off `INITIAL_FLY_SPEED` -- the exact value
-        // doesn't matter, only that the two formulas disagree there, which they do at anything but
-        // `1.0`.
         scroll(&mut app, 1.0);
         app.update();
-        let controller_speed = fly_speed(&app, camera);
+        let fly_speed_now = fly_speed(&app, camera);
         assert!(
-            (controller_speed - INITIAL_FLY_SPEED * SCROLL_FINE_FACTOR).abs() < 1e-9,
-            "scroll tick didn't land on the expected speed, got {controller_speed}"
+            (fly_speed_now - INITIAL_FLY_SPEED * SCROLL_FINE_FACTOR).abs() < 1e-9,
+            "scroll tick didn't land on the expected speed, got {fly_speed_now}"
         );
 
         app.world_mut()
@@ -1529,20 +1464,18 @@ mod tests {
         let actual_distance = moved.distance(start) as f64;
 
         // Closed-form distance for a constant target velocity fed through the same exponential
-        // smoothing `apply_free_flight` itself uses (W and the right mouse button stay held for
+        // smoothing `apply_flight` itself uses (W and the right mouse button stay held for
         // every one of the `FRAMES` frames above, and no mouse motion is fed, so both the target
         // velocity and the smoothing factor are the same constant every frame): with `alpha` the
         // per-frame lerp factor and `decay = 1 - alpha`, velocity after `i` frames from rest is
         // `target * (1 - decay^i)`, and the summed displacement over `n` frames is
-        // `target * (n - decay * (1 - decay^n) / alpha)`. `target` here plugs in `speed` computed
-        // independently via `camera_controller`'s own quadratic formula -- exactly what the "Fix"
-        // changed `apply_free_flight` to compute -- so this assertion fails under the old, merely
-        // linear formula (which predicts roughly 1/6th the distance asserted here).
+        // `target * (n - decay * (1 - decay^n) / alpha)`. A linear speed formula would fly about a
+        // quarter of the distance asserted here.
         let dt = 1.0 / 60.0_f64;
-        let smoothness = 0.85_f64; // BigSpaceCameraController::default().smoothness
+        let smoothness = EditorFlight::default().smoothness;
         let alpha = 1.0 - smoothness.powf(dt * 60.0);
         let decay = 1.0 - alpha;
-        let speed = controller_speed * (controller_speed + 0.0); // no boost held
+        let speed = fly_speed_now * (fly_speed_now + 0.0); // no boost held
         let target_per_frame = speed * dt;
         let predicted_distance =
             target_per_frame * (f64::from(FRAMES) - decay * (1.0 - decay.powi(FRAMES)) / alpha);
@@ -1836,11 +1769,7 @@ mod tests {
             .query_filtered::<Entity, With<EditorCamera>>()
             .single(app.world())
             .unwrap();
-        let starting_speed = app
-            .world()
-            .get::<BigSpaceCameraController>(camera)
-            .unwrap()
-            .speed;
+        let starting_speed = fly_speed(&app, camera);
         let starting_distance = app.world().get::<OrbitFocus>(camera).unwrap().distance;
 
         app.world_mut()
@@ -1860,11 +1789,7 @@ mod tests {
         app.update();
 
         let distance = app.world().get::<OrbitFocus>(camera).unwrap().distance;
-        let speed = app
-            .world()
-            .get::<BigSpaceCameraController>(camera)
-            .unwrap()
-            .speed;
+        let speed = fly_speed(&app, camera);
 
         assert!(
             (distance - starting_distance).abs() > 1e-3,
@@ -1872,7 +1797,7 @@ mod tests {
         );
         assert_eq!(
             speed, starting_speed,
-            "scrolling during orbit must not also drift BigSpaceCameraController::speed"
+            "scrolling during orbit must not also drift EditorFlight::speed"
         );
     }
 

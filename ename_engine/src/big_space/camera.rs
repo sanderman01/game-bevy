@@ -7,7 +7,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use big_space::camera::camera_controller;
-use big_space::prelude::{BigSpace, BigSpaceCameraController, CellCoord, FloatingOrigin, Grid};
+use big_space::prelude::{BigSpace, CellCoord, FloatingOrigin, Grid};
 
 use bevy::math::{DAffine3, DQuat, DVec3};
 
@@ -16,12 +16,9 @@ use crate::spatial::SpatialSystems;
 
 /// Attach this to any entity that should automatically become a child of the nearest root
 /// `Grid` (an entity carrying both `BigSpace` and `Grid`) when one exists, and a parentless root
-/// entity when none does. Always carries a [`BigSpaceCameraController`] so its
-/// `speed`/`smoothness`/`speed_bounds` configuration is a single value that survives attaching
-/// and detaching -- big_space's own systems simply never match this entity while it lacks
-/// `CellCoord`.
+/// entity when none does.
 #[derive(Component, Debug, Default, Clone, Copy)]
-#[require(BigSpaceCameraController, FloatingOriginCandidate)]
+#[require(FloatingOriginCandidate)]
 pub struct GridFollowCamera;
 
 /// Marks an entity as eligible to hold big_space's [`FloatingOrigin`], and says how strongly it
@@ -44,34 +41,20 @@ pub struct FloatingOriginCandidate(pub i32);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct FrozenOrigin(pub Entity);
 
-/// Runs before big_space's own `camera_controller` consumes `BigSpaceCameraInput`. A layer
-/// driving a [`GridFollowCamera`] orders its `BigSpaceCameraInput`-writing system into this set
-/// so big_space applies the same frame's input. This is the one ordering point a layer above the
-/// engine needs; it never has to name `big_space::camera::camera_controller` itself.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub enum GridCameraSystems {
-    Apply,
-}
-
-/// Registers [`sync_grid_attachment`] and [`GridCameraSystems`]'s ordering.
+/// Registers [`sync_grid_attachment`] and the election of the floating origin's holder.
 pub struct GridFollowPlugin;
 
 impl Plugin for GridFollowPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<FloatingOriginCandidate>()
-            .configure_sets(
-                PostUpdate,
-                GridCameraSystems::Apply.before(camera_controller),
-            )
             // `.chain()` is what lets the election observe the attachment `sync_grid_attachment`
             // just queued: `auto_insert_apply_deferred` defaults to true, so Bevy puts a sync
             // point between two systems with an explicit order dependency when the earlier one
             // defers. Reading a frame-old `ChildOf`/`CellCoord` here would cost a frame of
             // `find_floating_origin` errors on every stage load.
             //
-            // Nothing needs ordering against `BigSpaceSystems`: `GridCameraSystems::Apply` is
-            // already before `camera_controller`, which big_space schedules before
-            // `TransformSystems::Propagate` -- and `find_floating_origin` runs inside that set.
+            // Nothing needs ordering against `BigSpaceSystems`: `SpatialSystems::Attach` is before
+            // `TransformSystems::Propagate`, and `find_floating_origin` runs inside that set.
             .add_systems(
                 PostUpdate,
                 (
@@ -81,7 +64,8 @@ impl Plugin for GridFollowPlugin {
                 )
                     .chain()
                     .in_set(SpatialSystems::Attach)
-                    .before(GridCameraSystems::Apply),
+                    // A follower a game flies with big_space's controller moves in its new grid.
+                    .before(camera_controller),
             )
             .add_observer(rescue_followers_on_grid_despawn)
             .add_observer(rescue_followers_on_grid_remove);

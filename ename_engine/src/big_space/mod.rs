@@ -19,8 +19,7 @@ pub use big_space::camera::BigSpaceCameraInput;
 pub use big_space::plugin::BigSpaceDefaultPlugins;
 pub use big_space::prelude::{BigSpace, BigSpaceCameraController, CellCoord, Grid, Grids};
 pub use camera::{
-    FloatingOriginCandidate, FrozenOrigin, GridCameraSystems, GridFollowCamera, root_frame_pose,
-    set_origin_frozen,
+    FloatingOriginCandidate, FrozenOrigin, GridFollowCamera, root_frame_pose, set_origin_frozen,
 };
 
 /// Makes [`grid::GRID_BACKEND`] the spatial backend, publishes the render frame, keeps followers

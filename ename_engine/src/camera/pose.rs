@@ -6,7 +6,6 @@
 //! convention. Yaw is normalized to (-180, 180].
 
 use bevy::math::{DQuat, DVec3, EulerRot};
-use big_space::prelude::BigSpaceCameraController;
 
 /// Below this horizontal length the forward vector is treated as straight up or down, and the
 /// heading comes from the up vector instead.
@@ -77,29 +76,6 @@ fn normalize_yaw(yaw: f64) -> f64 {
     } else {
         wrapped
     }
-}
-
-/// Zeroes the velocity big_space's controller keeps between frames, keeping its settings.
-///
-/// big_space has no setter for the private velocity, so a rebuilt value is the only way to clear
-/// it. Leftover velocity keeps moving a camera after a pose is written, and while the world is
-/// paused its decay factor is 0, so it never stops.
-pub fn reset_controller_motion(controller: &mut BigSpaceCameraController) {
-    let (translation, rotation) = controller.velocity();
-    if translation == DVec3::ZERO && rotation == DQuat::IDENTITY {
-        return;
-    }
-    let mut fresh = BigSpaceCameraController::default();
-    fresh.smoothness = controller.smoothness;
-    fresh.rotational_smoothness = controller.rotational_smoothness;
-    fresh.speed = controller.speed;
-    fresh.speed_yaw = controller.speed_yaw;
-    fresh.speed_pitch = controller.speed_pitch;
-    fresh.speed_roll = controller.speed_roll;
-    fresh.speed_bounds = controller.speed_bounds;
-    fresh.slow_near_objects = controller.slow_near_objects;
-    fresh.require_visibility = controller.require_visibility;
-    *controller = fresh;
 }
 
 #[cfg(test)]
