@@ -1,13 +1,10 @@
 use std::time::Duration;
 
-use avian3d::{
-    physics_transform::PhysicsTransformConfig,
-    prelude::{Collider, PhysicsPlugins, RigidBody},
+use avian3d::prelude::{Collider, PhysicsPlugins, RigidBody};
+use bevy::{
+    asset::AssetPlugin, camera::primitives::MeshAabb, math::DAffine3, mesh::MeshPlugin,
+    scene::ScenePlugin, time::TimeUpdateStrategy, transform::TransformPlugin,
 };
-use bevy::{asset::AssetPlugin, mesh::MeshPlugin, scene::ScenePlugin, time::TimeUpdateStrategy};
-use big_space::prelude::{BigSpace, BigSpaceDefaultPlugins, CellCoord, FloatingOrigin, Grid};
-
-use bevy::camera::primitives::MeshAabb;
 
 use super::*;
 use crate::camera::ground::{self, GroundGuardMode, GroundSample, LiftPlan, ProbeKind};
@@ -23,20 +20,18 @@ fn plan_lift(world: &mut World, point: DVec3, min_clearance: f64) -> LiftPlan {
     ground::plan_lift(world, point, min_clearance, MODE)
 }
 
-const EDGE: f32 = 100.0;
-
 struct Scene {
     app: App,
-    root: Entity,
+    frame: RenderFrame,
 }
 
 impl Scene {
-    fn new(origin: ([i64; 3], [f32; 3]), physics: bool) -> Self {
+    fn new(origin: DVec3, physics: bool) -> Self {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
             bevy::input::InputPlugin,
-            BigSpaceDefaultPlugins,
+            TransformPlugin,
             AssetPlugin::default(),
             MeshPlugin,
             ScenePlugin,
@@ -46,32 +41,18 @@ impl Scene {
         )));
         app.add_plugins(crate::camera::ground::CameraGroundPlugin);
         if physics {
-            app.add_plugins(PhysicsPlugins::default())
-                .insert_resource(PhysicsTransformConfig {
-                    propagate_before_physics: false,
-                    transform_to_position: true,
-                    position_to_transform: false,
-                    ..default()
-                });
+            app.add_plugins(PhysicsPlugins::default());
         }
         app.finish();
         app.cleanup();
-        let world = app.world_mut();
-        let root = world
-            .spawn((
-                BigSpace::default(),
-                Grid::new(EDGE, 0.0),
-                Transform::default(),
-            ))
-            .id();
-        let ([x, y, z], offset) = origin;
-        world.spawn((
-            ChildOf(root),
-            FloatingOrigin,
-            CellCoord::new(x, y, z),
-            Transform::from_translation(Vec3::from(offset)),
-        ));
-        Self { app, root }
+        let frame = RenderFrame::new(origin, DAffine3::IDENTITY);
+        app.insert_resource(CurrentRenderFrame(Some(frame)));
+        Self { app, frame }
+    }
+
+    /// Where something at `absolute` is drawn.
+    fn at(&self, absolute: DVec3) -> Transform {
+        Transform::from_translation(self.frame.render_point(absolute))
     }
 
     fn add_mesh(&mut self, mesh: Mesh) -> Handle<Mesh> {
@@ -81,8 +62,7 @@ impl Scene {
             .add(mesh)
     }
 
-    /// A horizontal square mesh entity at absolute `centre`, under `parent` (the root grid when
-    /// `None`), with its `Aabb` when the mesh is known.
+    /// A horizontal square mesh entity at absolute `centre`, with its `Aabb`.
     fn plane(&mut self, centre: DVec3, size: f32, marked: bool) -> Entity {
         let mesh = Plane3d::default().mesh().size(size, size).build();
         let aabb = mesh.get_aabb();
@@ -97,15 +77,8 @@ impl Scene {
         aabb: Option<Aabb>,
         marked: bool,
     ) -> Entity {
-        let grid = self.app.world().get::<Grid>(self.root).unwrap().clone();
-        let (cell, translation) = grid.translation_to_grid(centre);
-        let root = self.root;
-        let mut entity = self.app.world_mut().spawn((
-            ChildOf(root),
-            cell,
-            Transform::from_translation(translation),
-            Mesh3d(handle),
-        ));
+        let at = self.at(centre);
+        let mut entity = self.app.world_mut().spawn((at, Mesh3d(handle)));
         if let Some(aabb) = aabb {
             entity.insert(aabb);
         }
@@ -126,10 +99,11 @@ impl Scene {
     }
 }
 
-const ORIGINS: [([i64; 3], [f32; 3]); 3] = [
-    ([0, 0, 0], [0.0, 0.0, 0.0]),
-    ([3, 0, -2], [12.0, 4.0, -7.0]),
-    ([50, -50, 50], [10.0, -20.0, 30.0]),
+/// Render origins the scenes run under, in absolute metres.
+const ORIGINS: [DVec3; 3] = [
+    DVec3::ZERO,
+    DVec3::new(300.0, 0.0, -200.0),
+    DVec3::new(5000.0, -5000.0, 5000.0),
 ];
 
 fn near(value: Option<f64>, expected: f64) -> bool {
@@ -156,24 +130,17 @@ fn a_marked_plane_is_the_ground_and_an_unmarked_one_is_ignored() {
 #[test]
 fn a_mesh_under_a_marked_scene_root_counts() {
     let mut scene = Scene::new(ORIGINS[0], false);
-    let root = scene.root;
     let scene_root = scene
         .app
         .world_mut()
-        .spawn((
-            ChildOf(root),
-            CellCoord::default(),
-            Transform::default(),
-            GroundSurface,
-        ))
+        .spawn((Transform::default(), GroundSurface))
         .id();
     let child = scene.plane(DVec3::new(0.0, 2.0, 0.0), 20.0, false);
     scene
         .app
         .world_mut()
         .entity_mut(child)
-        .insert(ChildOf(scene_root))
-        .remove::<CellCoord>();
+        .insert(ChildOf(scene_root));
     scene.settle();
     assert!(near(scene.ground(DVec3::new(1.0, 5.0, 1.0)).surface, 2.0));
 }
@@ -181,20 +148,12 @@ fn a_mesh_under_a_marked_scene_root_counts() {
 #[test]
 fn a_tunnel_under_marked_terrain_with_a_collider_stays_a_tunnel() {
     let mut scene = Scene::new(ORIGINS[1], true);
-    let grid = scene.app.world().get::<Grid>(scene.root).unwrap().clone();
-    let root = scene.root;
     let cuboid = |scene: &mut Scene, y: f64, height: f32| {
-        let (cell, translation) = grid.translation_to_grid(DVec3::new(0.0, y, 0.0));
+        let at = scene.at(DVec3::new(0.0, y, 0.0));
         scene
             .app
             .world_mut()
-            .spawn((
-                ChildOf(root),
-                cell,
-                Transform::from_translation(translation),
-                RigidBody::Static,
-                Collider::cuboid(40.0, height, 40.0),
-            ))
+            .spawn((at, RigidBody::Static, Collider::cuboid(40.0, height, 40.0)))
             .id()
     };
     // Marked terrain at 10 that is both a render mesh and a collider.

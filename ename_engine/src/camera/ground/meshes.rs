@@ -13,9 +13,9 @@
 //!   on the vertical (a ray down from above its own bounds, against it alone);
 //! - rays (the ceiling, `center_hit`): against marked meshes only.
 //!
-//! Meshes are cast against with their `GlobalTransform`, in render space, converted with the root
-//! grid's current floating origin. Both come from the same transform propagation, so they agree
-//! even while the world is paused. The mesh must keep its data in the main world
+//! Meshes are cast against with their `GlobalTransform`, in render space, converted with the
+//! current render frame. Both come from the same transform propagation, so they agree even while
+//! the world is paused. The mesh must keep its data in the main world
 //! (`RenderAssetUsages::MAIN_WORLD`); a GPU-displaced surface is not seen.
 //!
 //! Cost per call: the target set is found once a frame and cached; a mesh's computed bounds are
@@ -43,7 +43,7 @@ use super::{
     AskedMode, GroundAnswer, GroundRay, GroundSurface, MAX_RAY_DISTANCE as RANGE, ProbeKind,
     RayAnswer,
 };
-use crate::big_space::render_frame::{RenderFrame, RootGrids};
+use crate::spatial::{CurrentRenderFrame, RenderFrame};
 
 /// What the probe keeps between calls.
 #[derive(Resource, Default)]
@@ -74,7 +74,7 @@ pub(super) fn forget_changed_bounds(
 
 #[derive(SystemParam)]
 pub(super) struct MarkedMeshes<'w, 's> {
-    roots: RootGrids<'w, 's>,
+    frame: Res<'w, CurrentRenderFrame>,
     frame_count: Option<Res<'w, FrameCount>>,
     asked: Option<Res<'w, AskedMode>>,
     cache: ResMut<'w, MeshGroundCache>,
@@ -304,7 +304,7 @@ fn intersect(mesh: &Mesh, transform: &Affine3A, ray: Ray3d) -> Option<f32> {
 }
 
 pub(super) fn mesh_ground(In(point): In<DVec3>, mut meshes: MarkedMeshes) -> GroundAnswer {
-    let Some(frame) = RenderFrame::of_single_root(meshes.roots.iter()) else {
+    let Some(frame) = meshes.frame.0 else {
         return GroundAnswer::NoGround;
     };
     let Some(targets) = meshes.targets() else {
@@ -329,7 +329,7 @@ pub(super) fn mesh_ground(In(point): In<DVec3>, mut meshes: MarkedMeshes) -> Gro
 }
 
 pub(super) fn mesh_ray(In(query): In<GroundRay>, mut meshes: MarkedMeshes) -> RayAnswer {
-    let Some(frame) = RenderFrame::of_single_root(meshes.roots.iter()) else {
+    let Some(frame) = meshes.frame.0 else {
         return RayAnswer::Miss;
     };
     let Some(targets) = meshes.targets() else {

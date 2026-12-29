@@ -1,10 +1,10 @@
 //! A ground probe over avian's static colliders, for games whose ground is physics geometry.
 //!
-//! avian positions are render-space (`transform_to_position` reads `GlobalTransform`), and
-//! big_space puts the render origin at the floating origin's cell. Physics positions and the
-//! collider tree only update in the fixed and physics schedules, which do not run while the world
-//! is paused, so after a paused cross-cell jump they are still in the old render frame. So the
-//! frame is recorded when physics syncs, and the probe converts with that one.
+//! avian positions are render-space (`transform_to_position` reads `GlobalTransform`), and a
+//! floating origin moves the render origin. Physics positions and the collider tree only update in
+//! the fixed and physics schedules, which do not run while the world is paused, so after a paused
+//! origin shift they are still in the old render frame. So the frame is recorded when physics
+//! syncs, and the probe converts with that one.
 //!
 //! Only static geometry counts: a collider with no body, or one whose body is
 //! `RigidBody::Static`. Dynamic and kinematic bodies, their child colliders, and sensors (trigger
@@ -42,22 +42,22 @@ use avian3d::prelude::{
 use bevy::{math::DVec3, prelude::*};
 
 use super::{GroundAnswer, GroundRay, GroundSurface, MAX_RAY_DISTANCE as RANGE, RayAnswer};
-use crate::big_space::render_frame::{RenderFrame, RootGrids};
+use crate::spatial::{CurrentRenderFrame, RenderFrame};
 
 /// At most this many stacked solids are left one after another.
 const MAX_EXITS: usize = 8;
 
-/// The render frame physics last synced against: the root grid, its floating origin's cell and
-/// the transform from that cell to render space. `None` until physics has synced once; `Some(None)`
-/// with zero or several root grids, which this probe does not handle.
+/// The render frame physics last synced against. `None` until physics has synced once;
+/// `Some(None)` while the world has no single render frame, which this probe does not handle.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct PhysicsFrame(Option<Option<RenderFrame>>);
 
 /// Runs in avian's `PhysicsSystems::Last`.
-pub(super) fn record_physics_frame(roots: RootGrids, mut current: ResMut<PhysicsFrame>) {
-    current.set_if_neq(PhysicsFrame(Some(RenderFrame::of_single_root(
-        roots.iter(),
-    ))));
+pub(super) fn record_physics_frame(
+    frame: Res<CurrentRenderFrame>,
+    mut current: ResMut<PhysicsFrame>,
+) {
+    current.set_if_neq(PhysicsFrame(Some(frame.0)));
 }
 
 #[derive(bevy::ecs::system::SystemParam)]

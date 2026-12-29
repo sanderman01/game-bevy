@@ -1,8 +1,10 @@
 use std::time::Duration;
 
-use avian3d::{physics_transform::PhysicsTransformConfig, prelude::PhysicsPlugins};
-use bevy::{asset::AssetPlugin, mesh::MeshPlugin, scene::ScenePlugin, time::TimeUpdateStrategy};
-use big_space::prelude::{BigSpace, BigSpaceDefaultPlugins, CellCoord, FloatingOrigin, Grid};
+use avian3d::prelude::PhysicsPlugins;
+use bevy::{
+    asset::AssetPlugin, math::DAffine3, mesh::MeshPlugin, scene::ScenePlugin,
+    time::TimeUpdateStrategy, transform::TransformPlugin,
+};
 
 use super::*;
 use crate::camera::ground::{self, GroundGuardMode, LiftPlan};
@@ -16,73 +18,70 @@ fn plan_lift(world: &mut World, point: DVec3, min_clearance: f64) -> LiftPlan {
 
 use avian3d::prelude::{Collider, RigidBody, Sensor};
 
-const EDGE: f32 = 100.0;
 const CLEARANCE: f64 = 2.0;
 
-/// Floating-origin placements the scenes run under: cell and in-cell offset.
-const ORIGINS: [([i64; 3], [f32; 3]); 3] = [
-    ([0, 0, 0], [0.0, 0.0, 0.0]),
-    ([3, 0, -2], [12.0, 4.0, -7.0]),
-    ([-6, 2, 9], [-31.0, 8.0, 44.0]),
+/// Render origins the scenes run under, in absolute metres.
+const ORIGINS: [DVec3; 3] = [
+    DVec3::ZERO,
+    DVec3::new(300.0, 0.0, -200.0),
+    DVec3::new(-600.0, 200.0, 900.0),
 ];
 
 struct Scene {
     app: App,
-    root: Entity,
+    frame: RenderFrame,
 }
 
 impl Scene {
-    fn new(origin: ([i64; 3], [f32; 3])) -> Self {
+    fn new(origin: DVec3) -> Self {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
             bevy::input::InputPlugin,
-            BigSpaceDefaultPlugins,
+            TransformPlugin,
             AssetPlugin::default(),
             MeshPlugin,
             ScenePlugin,
             PhysicsPlugins::default(),
         ))
-        .insert_resource(PhysicsTransformConfig {
-            propagate_before_physics: false,
-            transform_to_position: true,
-            position_to_transform: false,
-            ..default()
-        })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 30.0,
         )));
         app.add_plugins(crate::camera::ground::CameraGroundPlugin);
         app.finish();
         app.cleanup();
-        let world = app.world_mut();
-        let root = world
-            .spawn((
-                BigSpace::default(),
-                Grid::new(EDGE, 0.0),
-                Transform::default(),
-            ))
-            .id();
-        let ([x, y, z], offset) = origin;
-        world.spawn((
-            ChildOf(root),
-            FloatingOrigin,
-            CellCoord::new(x, y, z),
-            Transform::from_translation(Vec3::from(offset)),
-        ));
-        Self { app, root }
+        let frame = RenderFrame::new(origin, DAffine3::IDENTITY);
+        app.insert_resource(CurrentRenderFrame(Some(frame)));
+        Self { app, frame }
+    }
+
+    /// Where something at `absolute` is drawn.
+    fn at(&self, absolute: DVec3) -> Transform {
+        Transform::from_translation(self.frame.render_point(absolute))
+    }
+
+    /// Moves the render origin and everything in the scene with it, as a floating origin does.
+    fn shift_origin(&mut self, origin: DVec3) {
+        let old = std::mem::replace(
+            &mut self.frame,
+            RenderFrame::new(origin, DAffine3::IDENTITY),
+        );
+        let shift = self.frame.render_point(DVec3::ZERO) - old.render_point(DVec3::ZERO);
+        let world = self.app.world_mut();
+        world.insert_resource(CurrentRenderFrame(Some(self.frame)));
+        for mut transform in world.query::<&mut Transform>().iter_mut(world) {
+            transform.translation += shift;
+        }
     }
 
     /// A static cuboid from `bottom` to `top` at absolute `(x, z)`, `size` wide.
     fn cuboid(&mut self, x: f64, z: f64, bottom: f64, top: f64, size: f32) -> Entity {
         let centre = DVec3::new(x, (bottom + top) / 2.0, z);
-        let (cell, translation) = self.grid().translation_to_grid(centre);
+        let at = self.at(centre);
         self.app
             .world_mut()
             .spawn((
-                ChildOf(self.root),
-                cell,
-                Transform::from_translation(translation),
+                at,
                 RigidBody::Static,
                 Collider::cuboid(size, (top - bottom) as f32, size),
             ))
@@ -91,17 +90,10 @@ impl Scene {
 
     /// A static triangle mesh at absolute `centre`.
     fn mesh(&mut self, centre: DVec3, vertices: Vec<Vec3>, indices: Vec<[u32; 3]>) -> Entity {
-        let (cell, translation) = self.grid().translation_to_grid(centre);
-        let root = self.root;
+        let at = self.at(centre);
         self.app
             .world_mut()
-            .spawn((
-                ChildOf(root),
-                cell,
-                Transform::from_translation(translation),
-                RigidBody::Static,
-                Collider::trimesh(vertices, indices),
-            ))
+            .spawn((at, RigidBody::Static, Collider::trimesh(vertices, indices)))
             .id()
     }
 
@@ -123,10 +115,6 @@ impl Scene {
         self.mesh(DVec3::new(x, y, z), corners, vec![[0, 1, 2], [0, 2, 3]])
     }
 
-    fn grid(&self) -> Grid {
-        self.app.world().get::<Grid>(self.root).unwrap().clone()
-    }
-
     /// Lets physics sync the colliders.
     fn settle(&mut self) {
         for _ in 0..5 {
@@ -143,7 +131,7 @@ fn near(value: Option<f64>, expected: f64) -> bool {
     value.is_some_and(|value| (value - expected).abs() < 2e-3)
 }
 
-/// Runs `check` under every floating-origin placement.
+/// Runs `check` under every render origin.
 fn each_origin(build: impl Fn(&mut Scene), check: impl Fn(&mut Scene)) {
     for origin in ORIGINS {
         let mut scene = Scene::new(origin);
@@ -284,17 +272,11 @@ fn on_a_compound_floor_the_ground_is_that_part_not_the_roof() {
                     Collider::cuboid(20.0, 0.5, 20.0),
                 ),
             ]);
-            let (cell, translation) = scene
-                .grid()
-                .translation_to_grid(DVec3::new(0.0, 0.0, 200.0));
-            let root = scene.root;
-            scene.app.world_mut().spawn((
-                ChildOf(root),
-                cell,
-                Transform::from_translation(translation),
-                RigidBody::Static,
-                building,
-            ));
+            let at = scene.at(DVec3::new(0.0, 0.0, 200.0));
+            scene
+                .app
+                .world_mut()
+                .spawn((at, RigidBody::Static, building));
         },
         |scene| {
             // Exactly on the floor part, and inside it.
@@ -312,15 +294,11 @@ fn on_a_compound_floor_the_ground_is_that_part_not_the_roof() {
 fn under_a_half_space_ground_the_camera_goes_onto_it() {
     each_origin(
         |scene| {
-            let (cell, translation) = scene.grid().translation_to_grid(DVec3::new(0.0, 10.0, 0.0));
-            let root = scene.root;
-            scene.app.world_mut().spawn((
-                ChildOf(root),
-                cell,
-                Transform::from_translation(translation),
-                RigidBody::Static,
-                Collider::half_space(Vec3::Y),
-            ));
+            let at = scene.at(DVec3::new(0.0, 10.0, 0.0));
+            scene
+                .app
+                .world_mut()
+                .spawn((at, RigidBody::Static, Collider::half_space(Vec3::Y)));
         },
         |scene| {
             let plan = scene.lift(3.0, 9.0, -4.0);
@@ -335,7 +313,7 @@ fn under_a_half_space_ground_the_camera_goes_onto_it() {
 #[test]
 fn far_along_x_a_close_ceiling_and_an_exact_floor_hold() {
     // Render-space X near 5 km, Y small: f32 resolution on X must not move vertical rays.
-    let mut scene = Scene::new(([0, 0, 0], [0.0; 3]));
+    let mut scene = Scene::new(DVec3::ZERO);
     scene.cuboid(5000.0, 0.0, -1.0, 0.0, 20.0);
     scene.cuboid(5000.0, 0.0, 2.5, 2.8, 20.0);
     scene.cuboid(5000.0, 100.0, 8.7, 9.7, 20.0);
@@ -354,7 +332,7 @@ fn far_along_x_a_close_ceiling_and_an_exact_floor_hold() {
 #[test]
 fn marked_terrain_from_below_and_exactly_on_it_far_from_the_render_origin() {
     // About 5 km of render-space offset on every axis, at an odd height.
-    let mut scene = Scene::new(([50, -50, 50], [10.0, -20.0, 30.0]));
+    let mut scene = Scene::new(DVec3::new(5000.0, -5000.0, 5000.0));
     let terrain = scene.mesh_sheet(360.0, -140.0, 12.3456, 40.0);
     scene
         .app
@@ -390,7 +368,7 @@ fn a_solid_resting_on_marked_terrain_is_risen_through_from_below() {
 }
 
 #[test]
-fn answers_correctly_after_a_paused_jump_across_cells() {
+fn answers_correctly_after_a_paused_origin_shift() {
     // Physics positions stay in the old render frame while paused; the probe must use that frame.
     let mut scene = Scene::new(ORIGINS[1]);
     scene.cuboid(305.0, -195.0, -1.0, 1.0, 20.0);
@@ -400,15 +378,7 @@ fn answers_correctly_after_a_paused_jump_across_cells() {
         .world_mut()
         .resource_mut::<Time<Virtual>>()
         .pause();
-    let world = scene.app.world_mut();
-    let origin = world
-        .query_filtered::<Entity, With<FloatingOrigin>>()
-        .single(world)
-        .unwrap();
-    world.entity_mut(origin).insert((
-        CellCoord::new(-6, 2, 9),
-        Transform::from_xyz(-31.0, 8.0, 44.0),
-    ));
+    scene.shift_origin(ORIGINS[2]);
     for _ in 0..3 {
         scene.app.update();
     }

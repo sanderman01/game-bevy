@@ -24,6 +24,8 @@ use bevy::{asset::AssetEventSystems, ecs::system::SystemId, math::DVec3, prelude
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::spatial::CurrentRenderFrame;
+
 /// Rays are followed this far, in metres.
 pub const MAX_RAY_DISTANCE: f64 = 40_000.0;
 
@@ -73,6 +75,7 @@ impl Plugin for CameraGroundPlugin {
             .register_type::<CameraGroundGuard>()
             .init_resource::<CameraGroundGuard>()
             .init_resource::<GroundProbes>()
+            .init_resource::<CurrentRenderFrame>()
             .init_resource::<colliders::PhysicsFrame>()
             .init_resource::<meshes::MeshGroundCache>()
             .add_systems(

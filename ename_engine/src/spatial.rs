@@ -4,20 +4,26 @@
 //! and so on). They go through [`SpatialBackend`], a resource of function pointers. The default,
 //! [`SpatialBackend::FLAT`], reads and writes plain [`Transform`]s. An add-on crate that stores
 //! positions another way, such as a floating-origin grid, replaces the resource.
+//!
+//! [`CurrentRenderFrame`] converts absolute positions into the f32 space the world is drawn and
+//! simulated in, for code that queries `GlobalTransform`s or physics positions at an absolute
+//! point.
 
 use std::any::TypeId;
 
 use bevy::{
-    math::{Affine3A, DQuat, DVec3},
+    math::{Affine3A, DAffine3, DQuat, DVec3},
     prelude::*,
 };
 
-/// Installs the flat [`SpatialBackend`], unless another backend is already in place.
+/// Installs the flat [`SpatialBackend`] and the identity [`CurrentRenderFrame`], unless an add-on
+/// has already put its own in place.
 pub struct SpatialPlugin;
 
 impl Plugin for SpatialPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SpatialBackend>();
+        app.init_resource::<SpatialBackend>()
+            .init_resource::<CurrentRenderFrame>();
     }
 }
 
@@ -137,6 +143,57 @@ pub fn place_in_frame(world: &mut World, entity: Entity, frame: Option<Entity>, 
 /// reading, writing or comparing it alone is wrong.
 pub fn is_position_half(world: &World, type_id: TypeId, path: &str) -> bool {
     (backend(world).is_position_half)(type_id, path)
+}
+
+/// The smallest step a vertical ray moves off its point, in metres.
+const MIN_STEP: f64 = 1e-4;
+
+/// The transform from absolute metres to render space: absolute minus `origin`, through
+/// `to_render`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderFrame {
+    origin: DVec3,
+    to_render: DAffine3,
+}
+
+impl RenderFrame {
+    /// Render space is absolute space, as in a flat world.
+    pub const IDENTITY: Self = Self {
+        origin: DVec3::ZERO,
+        to_render: DAffine3::IDENTITY,
+    };
+
+    pub fn new(origin: DVec3, to_render: DAffine3) -> Self {
+        Self { origin, to_render }
+    }
+
+    pub fn render_point(&self, absolute: DVec3) -> Vec3 {
+        self.to_render
+            .transform_point3(absolute - self.origin)
+            .as_vec3()
+    }
+
+    pub fn direction_to_render(&self, direction: DVec3) -> Option<Dir3> {
+        Dir3::new(self.to_render.transform_vector3(direction).as_vec3()).ok()
+    }
+
+    /// A few f32 steps of the render-space Y of `point`, never less than 0.1 mm: the least a
+    /// vertical ray must move to leave a surface the point lies on.
+    pub fn y_step(&self, point: DVec3) -> f64 {
+        let render = self.render_point(point);
+        (f64::from(render.y.abs()) * f64::from(f32::EPSILON) * 4.0).max(MIN_STEP)
+    }
+}
+
+/// The frame the world was last drawn in. `None` when there is no single one, such as in a world
+/// whose backend needs a grid while none is loaded.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct CurrentRenderFrame(pub Option<RenderFrame>);
+
+impl Default for CurrentRenderFrame {
+    fn default() -> Self {
+        Self(Some(RenderFrame::IDENTITY))
+    }
 }
 
 /// Local `Transform`s composed up the parent chain. An ancestor without one is the identity.
@@ -375,6 +432,17 @@ mod tests {
         };
         assert!(!changes(&mut world, DVec3::new(1.0, 2.0, 3.0)));
         assert!(changes(&mut world, DVec3::new(1.0, 2.0, 4.0)));
+    }
+
+    #[test]
+    fn the_identity_render_frame_changes_nothing() {
+        let frame = RenderFrame::IDENTITY;
+        assert_eq!(
+            frame.render_point(DVec3::new(1.0, 2.0, 3.0)),
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        assert_eq!(frame.direction_to_render(DVec3::Y), Some(Dir3::Y));
+        assert_eq!(CurrentRenderFrame::default().0, Some(RenderFrame::IDENTITY));
     }
 
     #[test]
