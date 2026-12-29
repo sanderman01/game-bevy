@@ -18,6 +18,7 @@ use ename_engine::big_space::{
 use ename_engine::camera::MainCameraFilter;
 use ename_engine::debug_overlay::DebugOverlayHost;
 use ename_engine::debug_switch::{DebugSwitchAppExt, DebugSwitchSpec};
+use ename_engine::spatial::SpatialSystems;
 use ename_engine::stage::{StageId, StageMember, StageOpened, WorldLoaded};
 
 use crate::panels::{ActiveViewport, UiState};
@@ -222,6 +223,7 @@ impl Plugin for EditorCameraPlugin {
                     correct_camera_roll,
                 )
                     .chain()
+                    .after(SpatialSystems::Attach)
                     .before(TransformSystems::Propagate),
             )
             .add_systems(
@@ -233,7 +235,7 @@ impl Plugin for EditorCameraPlugin {
                 // system cannot be both in a set and ordered before/after that same set. F-focus
                 // is a discrete keypress action, not a continuous per-frame integrator; a
                 // one-frame propagation lag before its snap is visually complete is the same
-                // trade-off `GridSystems::Recentered`/`sync_grid_attachment` already accept
+                // trade-off `SpatialSystems::Settled` and grid attachment already accept
                 // elsewhere in this codebase.
                 apply_focus_on_f_key.in_set(crate::EditorSystems::ApplySelection),
             )

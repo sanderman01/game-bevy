@@ -14,6 +14,7 @@ use std::any::TypeId;
 use bevy::{
     math::{Affine3A, DAffine3, DQuat, DVec3},
     prelude::*,
+    transform::TransformSystems,
 };
 
 /// Installs the flat [`SpatialBackend`] and the identity [`CurrentRenderFrame`], unless an add-on
@@ -23,8 +24,27 @@ pub struct SpatialPlugin;
 impl Plugin for SpatialPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SpatialBackend>()
-            .init_resource::<CurrentRenderFrame>();
+            .init_resource::<CurrentRenderFrame>()
+            .configure_sets(
+                PostUpdate,
+                (
+                    SpatialSystems::Attach.before(TransformSystems::Propagate),
+                    SpatialSystems::Settled.after(TransformSystems::Propagate),
+                ),
+            );
     }
+}
+
+/// Ordering points around a backend's own work, in `PostUpdate`. Empty in a flat world.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SpatialSystems {
+    /// A backend parents entities to the frame they now belong to. A system that moves such an
+    /// entity in `PostUpdate` runs after this and before `TransformSystems::Propagate`.
+    Attach,
+    /// Transforms have propagated and a backend has moved entities between frames, so this
+    /// frame's positions are final. A system correcting a value that went stale across such a
+    /// move belongs here: the corrected value is read next frame.
+    Settled,
 }
 
 /// An absolute position in metres, and the frame it is measured in.

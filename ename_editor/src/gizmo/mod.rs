@@ -6,7 +6,7 @@ use bevy::{
     camera::visibility::RenderLayers, gizmos::transform_gizmo::TransformGizmoMeshMarker,
     picking::Pickable, prelude::*,
 };
-use ename_engine::big_space::GridSystems;
+use ename_engine::spatial::SpatialSystems;
 
 use crate::{
     EditorSystems,
@@ -40,11 +40,10 @@ impl Plugin for GizmoPlugin {
                 PostUpdate,
                 (
                     sync_gizmo_focus.in_set(EditorSystems::ApplySelection),
-                    // `GridSystems::Recentered` is the engine's public ordering point:
                     // big_space has moved the entity into its new cell and transforms have
                     // propagated, so the correction lands before the gizmo reads its drag
                     // snapshot again next frame.
-                    grid_anchor::reanchor_gizmo_drag_across_cells.in_set(GridSystems::Recentered),
+                    grid_anchor::reanchor_gizmo_drag_across_cells.in_set(SpatialSystems::Settled),
                 ),
             );
     }
