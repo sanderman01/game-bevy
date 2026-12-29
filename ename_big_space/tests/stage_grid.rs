@@ -8,7 +8,8 @@ use bevy::{
     world_serialization::WorldSerializationPlugin,
 };
 use ename_big_space::{
-    BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, FloatingOriginCandidate, GridFollowCamera,
+    BigSpaceDefaultPlugins, BigSpacePlugin, CellCoord, FloatingOriginCandidate, Grid,
+    GridFollowCamera,
 };
 use ename_engine::stage::{DynamicWorldFormat, StageFormat, StagePlugin, new_stage};
 
@@ -69,6 +70,46 @@ fn new_stage_rescues_a_grid_follow_camera_instead_of_despawning_it_with_the_old_
         "camera must be restored to its true position, got {}",
         transform.translation
     );
+}
+
+/// big_space starts Bevy's own propagation from every root that has a `Transform`, and that ignores
+/// cells.
+#[test]
+fn a_new_stages_root_made_a_grid_places_its_contents_by_their_cells() {
+    let mut app = test_app();
+    app.add_plugins((
+        bevy::time::TimePlugin,
+        bevy::input::InputPlugin,
+        BigSpaceDefaultPlugins,
+    ));
+    let root = new_stage(app.world_mut());
+    app.world_mut()
+        .entity_mut(root)
+        .insert(big_space::bundles::BigSpaceRootBundle::default());
+    app.world_mut().spawn((
+        FloatingOriginCandidate(0),
+        CellCoord::default(),
+        Transform::default(),
+        ChildOf(root),
+    ));
+    let edge = app.world().get::<Grid>(root).unwrap().cell_edge_length();
+    let far = app
+        .world_mut()
+        .spawn((CellCoord::new(3, 0, 0), Transform::default(), ChildOf(root)))
+        .id();
+    app.update();
+
+    assert!(!app.world().entity(root).contains::<Transform>());
+    for step in 1..=5 {
+        let mut transform = app.world_mut().get_mut::<Transform>(far).unwrap();
+        transform.translation.y = step as f32;
+        app.update();
+        let global = app.world().get::<GlobalTransform>(far).unwrap();
+        assert_eq!(
+            global.translation(),
+            Vec3::new(3.0 * edge, step as f32, 0.0)
+        );
+    }
 }
 
 #[test]

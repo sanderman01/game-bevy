@@ -21,7 +21,7 @@ use big_space::prelude::{BigSpaceSystems, FloatingOrigin};
 use ename_engine::{
     EnginePlugins,
     spatial::{CurrentRenderFrame, SpatialSystems},
-    stage::DenyStageComponentAppExt,
+    stage::{DenyStageComponentAppExt, StageId},
 };
 
 pub use big_space::camera::BigSpaceCameraInput;
@@ -98,9 +98,22 @@ impl Plugin for BigSpacePlugin {
             PostUpdate,
             render_frame::publish_render_frame.in_set(SpatialSystems::Settled),
         )
-        .add_plugins(camera::GridFollowPlugin);
+        .add_plugins(camera::GridFollowPlugin)
+        .add_observer(strip_stage_root_transform);
         #[cfg(feature = "debug")]
         app.add_plugins(overlay::GridOverlayPlugin);
+    }
+}
+
+/// A stage root the engine made has a `Transform`, for a world without grids. A grid root must have
+/// none: big_space starts Bevy's own propagation from every root with one, and that ignores cells.
+fn strip_stage_root_transform(
+    added: On<Add<BigSpace>>,
+    roots: Query<(), (With<StageId>, With<Transform>)>,
+    mut commands: Commands,
+) {
+    if roots.contains(added.entity) {
+        commands.entity(added.entity).remove::<Transform>();
     }
 }
 

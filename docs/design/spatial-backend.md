@@ -41,6 +41,9 @@ app.add_plugins(ename_big_space::with_big_space(engine))   // engine: EnginePlug
 `with_big_space` takes the plugin group instead of being a plugin of its own, because big_space
 panics beside Bevy's `TransformPlugin`, and only the group that holds a plugin can disable it.
 
+Without the editor plugin the scene camera is parented to a grid and nothing rescues it when the
+stage closes. The editor then spawns a new one and logs an error that says so.
+
 A stage belongs to one kind of world. A stage file with `CellCoord`s does not load in a flat game:
 the asset server reports the unregistered type.
 
@@ -90,8 +93,10 @@ Each is general. None of them mentions grids.
 ## Roots need a `Transform`
 
 Bevy propagates a transform only down from a root that has one, so a stage root without it freezes
-everything below where it was loaded. A grid root needs none. So the roots the engine makes
-itself, for a new stage and for saving several top-level entities, carry a `Transform`.
+everything below where it was loaded. So the roots the engine makes itself, for a new stage and for
+saving several top-level entities, carry a `Transform`. A grid root must not have one: big_space
+starts Bevy's own propagation from every root that does, and that ignores cells. `ename_big_space`
+removes it when such a stage root becomes a `BigSpace`.
 
 ## Testing
 

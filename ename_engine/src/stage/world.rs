@@ -28,7 +28,7 @@ pub struct WorldUnloading;
 /// waits for nested loads first.
 #[derive(Event, Debug, Clone, Copy)]
 pub struct WorldLoaded {
-    /// The content's top-level `BigSpace` entity.
+    /// The content's top-level entity: in a world of grids, its `BigSpace`.
     pub root: Entity,
 }
 
