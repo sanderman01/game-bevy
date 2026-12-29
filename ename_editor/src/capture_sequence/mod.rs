@@ -51,7 +51,7 @@ use ename_engine::{
     },
     capture::{CaptureError, CaptureSource, CaptureSystems},
     command::{CommandError, JobCancelRequested, JobHandle, JobId, Jobs, RunId},
-    debug_overlay::DebugOverlays,
+    debug_switch::{DebugSwitchRegistry, DebugSwitchValue, DebugSwitchWorldExt},
     screenshot::{SavedScreenshot, ScreenshotError, ScreenshotFinished, ScreenshotRequest},
     time::TimeControl,
     video::{
@@ -326,7 +326,8 @@ struct SavedState {
 }
 
 struct SavedOverlays {
-    debug: Option<DebugOverlays>,
+    /// The debug switches turned off, all of them on before.
+    switches: Vec<&'static str>,
     pick_marker: Option<bool>,
 }
 
@@ -587,15 +588,8 @@ fn save_state(
         None
     };
     let overlays = (!common.overlays).then(|| {
-        let debug = world
-            .get_resource_mut::<DebugOverlays>()
-            .map(|mut overlays| {
-                let was = *overlays;
-                overlays.debug = false;
-                overlays.physics = false;
-                overlays.grids = false;
-                was
-            });
+        let switches = shown_overlays(world);
+        set_overlays(world, &switches, false);
         let pick_marker = world
             .get_resource_mut::<GizmoConfigStore>()
             .map(|mut store| {
@@ -603,7 +597,10 @@ fn save_state(
                 std::mem::replace(&mut config.enabled, false)
             });
         world.insert_resource(OverlaysHidden);
-        SavedOverlays { debug, pick_marker }
+        SavedOverlays {
+            switches,
+            pick_marker,
+        }
     });
     SavedState {
         view,
@@ -611,6 +608,31 @@ fn save_state(
         paused,
         driver,
         overlays,
+    }
+}
+
+/// Every debug switch in the `overlay` category that is on, whichever crate registered it.
+fn shown_overlays(world: &World) -> Vec<&'static str> {
+    let Some(registry) = world.get_resource::<DebugSwitchRegistry>() else {
+        return Vec::new();
+    };
+    registry
+        .names_in("overlay")
+        .filter(|name| {
+            matches!(
+                world.debug_switch(name),
+                Ok(Some(DebugSwitchValue::Bool(true)))
+            )
+        })
+        .collect()
+}
+
+fn set_overlays(world: &mut World, switches: &[&'static str], shown: bool) {
+    for name in switches {
+        let value = DebugSwitchValue::Bool(shown);
+        if let Err(err) = world.set_debug_switch(name, value, "capture sequence") {
+            warn!("capture sequence: {err}");
+        }
     }
 }
 
@@ -646,11 +668,7 @@ fn restore_state(
         driver.enabled = enabled;
     }
     if let Some(overlays) = saved.overlays {
-        if let Some(debug) = overlays.debug
-            && let Some(mut current) = world.get_resource_mut::<DebugOverlays>()
-        {
-            *current = debug;
-        }
+        set_overlays(world, &overlays.switches, true);
         if let Some(enabled) = overlays.pick_marker
             && let Some(mut store) = world.get_resource_mut::<GizmoConfigStore>()
         {

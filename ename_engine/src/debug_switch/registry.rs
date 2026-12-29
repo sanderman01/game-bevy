@@ -390,6 +390,14 @@ impl DebugSwitchRegistry {
         self.switches.keys().copied()
     }
 
+    /// The debug switches in `category`, sorted by name.
+    pub fn names_in(&self, category: &str) -> impl Iterator<Item = &'static str> {
+        self.switches
+            .values()
+            .filter(move |entry| entry.category == category)
+            .map(|entry| entry.name)
+    }
+
     /// Every category, sorted.
     pub fn categories(&self) -> Vec<&'static str> {
         self.switches

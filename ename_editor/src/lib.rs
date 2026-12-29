@@ -58,6 +58,7 @@ pub(crate) enum EditorSystems {
 }
 
 pub use camera::EditorCameraSettings;
+pub use menu::ViewMenuAppExt;
 
 /// The editor, as a target adds it. Configure with the `with_*` methods;
 /// `EditorPlugins::default()` keeps Bevy's camera defaults.
@@ -94,6 +95,7 @@ impl PluginGroup for EditorPlugins {
             .add(diagnostics::EditorDiagnosticsPlugin)
             .add(ename_engine::perf::PerfCommandsPlugin)
             .add(panels::PanelsPlugin)
+            .add(menu::ViewMenuPlugin)
             .add(hierarchy::HierarchyWindowPlugin)
             .add(inspector::InspectorWindowsPlugin)
             .add(console::ConsoleWindowPlugin)

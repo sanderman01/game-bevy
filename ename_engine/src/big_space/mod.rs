@@ -3,6 +3,8 @@
 
 pub mod camera;
 pub mod grid;
+#[cfg(feature = "big_space_debug")]
+pub mod overlay;
 pub(crate) mod render_frame;
 
 use bevy::{prelude::*, transform::TransformSystems};
@@ -50,5 +52,7 @@ impl Plugin for BigSpacePlugin {
             render_frame::publish_render_frame.in_set(SpatialSystems::Settled),
         )
         .add_plugins(camera::GridFollowPlugin);
+        #[cfg(feature = "big_space_debug")]
+        app.add_plugins(overlay::GridOverlayPlugin);
     }
 }

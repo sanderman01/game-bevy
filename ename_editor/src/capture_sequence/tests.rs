@@ -4,6 +4,7 @@ use bevy::math::DVec3;
 use ename_engine::{
     camera::viewpoint::{self, Viewpoint},
     command::{CommandScope, CommandWorldExt, JobId, JobStatus, Reply},
+    debug_switch::{DebugSwitchAppExt, DebugSwitchPlugin, DebugSwitchSpec},
     time::TimeControlPlugin,
     video::VideoEnd,
     wait::{Activity, SettleAppExt},
@@ -106,6 +107,47 @@ fn drive(app: &mut App, job: &JobId, size: UVec2) -> (JobStatus, Vec<(PathBuf, D
 
 fn manifest(path: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// An overlay as an add-on crate brings one.
+#[derive(Resource, Reflect, Default)]
+struct AddOnOverlay {
+    shown: bool,
+}
+
+#[test]
+fn an_overlay_registered_elsewhere_is_hidden_for_the_run_and_put_back() {
+    let dir = tempdir().unwrap();
+    save(&dir, "start", [10.0, 5.0, 0.0], 0.0);
+    let mut app = base_app();
+    app.add_plugins((
+        TimeControlPlugin,
+        ViewpointsPlugin {
+            file: Some(dir.path().join("viewpoints.ron")),
+        },
+        CaptureSequencePlugin,
+        DebugSwitchPlugin,
+    ))
+    .insert_resource(AddOnOverlay { shown: true })
+    .add_field_debug_switch::<AddOnOverlay>(
+        DebugSwitchSpec::new("overlay", "overlay.add_on", "An add-on's gizmos."),
+        "shown",
+    );
+    app.finish();
+    app.cleanup();
+    let mut app = finish(app);
+
+    let job = start(
+        &mut app,
+        "capture.viewpoints",
+        json!({
+            "viewpoints": ["start"], "dir": dir.path().join("shots"), "source": "editor_camera"
+        }),
+    );
+    assert!(!app.world().resource::<AddOnOverlay>().shown);
+    let (status, _) = drive(&mut app, &job, UVec2::new(8, 6));
+    assert_eq!(status.state, "succeeded", "{status:?}");
+    assert!(app.world().resource::<AddOnOverlay>().shown);
 }
 
 fn two_viewpoints() -> (TempDir, App) {

@@ -1,5 +1,5 @@
 //! The top menu bar: `File` dropdown for stage operations (new/open/open-additive/save), `View`
-//! dropdown for camera/viewport toggles (freeze origin) and debug gizmo overlays, and `Window`
+//! dropdown for the debug switches registered with [`ViewMenuAppExt`], and `Window`
 //! dropdown listing the windows in `crate::windows::WindowRegistry`. The
 //! stage operations themselves live in `ename_engine::stage`; this module only draws the buttons,
 //! resolves the currently selected stage from the Hierarchy panel's selection, and asks the OS for
@@ -18,8 +18,7 @@ use ename_engine::stage::{
 use crate::windows::{WindowDescriptor, WindowRegistry};
 
 /// Draws the top menu bar's `File`, `View` and `Window` menus: `File` for stage operations
-/// (new/open/open-additive/save), `View` for the camera's Freeze Origin toggle and the debug
-/// gizmo overlays, and `Window` for every registered editor window.
+/// (new/open/open-additive/save), `View` for camera and debug overlay toggles, and `Window` for every registered editor window.
 ///
 /// Returns the window the `Window` menu asked to open, if any, for the caller to open once the
 /// menu bar is drawn.
@@ -60,9 +59,7 @@ pub(crate) fn ui(
             });
         });
         ui.menu_button("View", |ui| {
-            freeze_origin_item(ui, world);
-            ui.separator();
-            debug_overlay_items(ui, world);
+            view_menu(ui, world);
         });
         ui.menu_button("Window", |ui| {
             for descriptor in world.resource::<WindowRegistry>().iter() {
@@ -76,44 +73,99 @@ pub(crate) fn ui(
     opened
 }
 
-/// Draws the Freeze Origin checkbox. Disabled, rather than hidden, with no grid loaded: the
-/// toggle is a property of the camera, and the camera is still there.
-fn freeze_origin_item(ui: &mut egui::Ui, world: &mut World) {
-    switch_checkbox(
-        ui,
-        world,
-        "camera.freeze_origin",
-        "Freeze Camera Origin",
-        "Keep flying without recentering the world around the camera. \
-         Disabled with no Grid loaded -- there is nothing to freeze.",
-    );
+/// One checkbox of the `View` menu, over a bool debug switch.
+#[derive(Clone, Copy)]
+struct ViewMenuSwitch {
+    switch: &'static str,
+    label: &'static str,
+    hover: &'static str,
 }
 
-/// Draws the debug gizmo overlay checkboxes.
-fn debug_overlay_items(ui: &mut egui::Ui, world: &mut World) {
-    switch_checkbox(
-        ui,
-        world,
-        "overlay.physics",
-        "Avian Physics Gizmos",
-        "Collider wireframes, body axes and joints, drawn by avian3d.",
-    );
-    switch_checkbox(
-        ui,
-        world,
-        "overlay.grids",
-        "Big Space Grid Gizmos",
-        "big_space's grid axes and the bounds of the cells around the origin. Disabled without \
-         ename_engine's `big_space_debug` feature.",
-    );
-    switch_checkbox(
-        ui,
-        world,
-        "overlay.debug",
-        "Debug Overlay",
-        "Panes down the sides of each view: Statistics (frame, CPU and GPU times) and what the \
-         game adds (F3).",
-    );
+impl ViewMenuSwitch {
+    /// The switch name's namespace, `overlay` in `overlay.physics`. The menu groups by it.
+    fn group(&self) -> &'static str {
+        self.switch.split('.').next().unwrap_or_default()
+    }
+}
+
+/// The `View` menu's checkboxes, sorted by group, then in registration order.
+#[derive(Resource, Default)]
+struct ViewMenuSwitches(Vec<ViewMenuSwitch>);
+
+/// Adding checkboxes to the editor's `View` menu.
+pub trait ViewMenuAppExt {
+    /// Adds a checkbox for the bool debug switch `switch`. It is disabled while the switch does
+    /// not apply, or is not registered. Checkboxes whose switch names share a namespace, the part
+    /// before the `.`, are listed together.
+    fn add_view_menu_switch(
+        &mut self,
+        switch: &'static str,
+        label: &'static str,
+        hover: &'static str,
+    ) -> &mut Self;
+}
+
+impl ViewMenuAppExt for App {
+    fn add_view_menu_switch(
+        &mut self,
+        switch: &'static str,
+        label: &'static str,
+        hover: &'static str,
+    ) -> &mut Self {
+        let mut switches = self.world_mut().get_resource_or_init::<ViewMenuSwitches>();
+        switches.0.push(ViewMenuSwitch {
+            switch,
+            label,
+            hover,
+        });
+        switches.0.sort_by_key(ViewMenuSwitch::group);
+        self
+    }
+}
+
+/// The `View` menu's own checkboxes.
+pub(crate) struct ViewMenuPlugin;
+
+impl Plugin for ViewMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_view_menu_switch(
+            "camera.freeze_origin",
+            "Freeze Camera Origin",
+            "Keep flying without recentering the world around the camera. \
+             Disabled with no Grid loaded -- there is nothing to freeze.",
+        )
+        .add_view_menu_switch(
+            "overlay.physics",
+            "Avian Physics Gizmos",
+            "Collider wireframes, body axes and joints, drawn by avian3d.",
+        )
+        .add_view_menu_switch(
+            "overlay.debug",
+            "Debug Overlay",
+            "Panes down the sides of each view: Statistics (frame, CPU and GPU times) and what \
+             the game adds (F3).",
+        )
+        .add_view_menu_switch(
+            "overlay.grids",
+            "Big Space Grid Gizmos",
+            "big_space's grid axes and the bounds of the cells around the origin. Disabled \
+             without ename_engine's `big_space_debug` feature.",
+        );
+    }
+}
+
+fn view_menu(ui: &mut egui::Ui, world: &mut World) {
+    let Some(ViewMenuSwitches(switches)) = world.get_resource() else {
+        return;
+    };
+    let mut group = None;
+    for entry in switches.clone() {
+        if group.is_some_and(|group| group != entry.group()) {
+            ui.separator();
+        }
+        group = Some(entry.group());
+        switch_checkbox(ui, world, entry.switch, entry.label, entry.hover);
+    }
 }
 
 /// A checkbox over a bool debug switch, disabled while the switch does not apply. Writes go
@@ -236,4 +288,26 @@ fn asset_relative_path(world: &World, absolute: &Path) -> Option<String> {
 
 fn canonical_or_self(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_menu_lists_a_late_entry_with_its_group() {
+        let mut app = App::new();
+        app.add_view_menu_switch("overlay.physics", "Physics", "")
+            .add_view_menu_switch("overlay.debug", "Debug", "")
+            .add_view_menu_switch("camera.freeze_origin", "Freeze", "")
+            .add_view_menu_switch("overlay.grids", "Grids", "");
+        let labels: Vec<_> = app
+            .world()
+            .resource::<ViewMenuSwitches>()
+            .0
+            .iter()
+            .map(|entry| entry.label)
+            .collect();
+        assert_eq!(labels, ["Freeze", "Physics", "Debug", "Grids"]);
+    }
 }
